@@ -21,7 +21,14 @@ function ago(date) {
   return `${Math.floor(hrs / 24)} days ago`;
 }
 
-const tiltOf = (r, axis) => num(axis === "roll" ? r.roll : r.pitch);
+// Same rule as keg_tilt() in the database
+function tiltOf(r, s) {
+  const p = num(r.pitch);
+  const ro = num(r.roll);
+  if (s.axis === "roll") return ro;
+  if (s.axis === "combined") return p === null || ro === null ? null : p * num(s.w_pitch) + ro * num(s.w_roll);
+  return p;
+}
 
 function litresAt(s, tilt) {
   const base = num(s.baseline_tilt);
@@ -103,7 +110,7 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
   const points = useMemo(
     () =>
       readings.map((r) => {
-        const tilt = tiltOf(r, s.axis);
+        const tilt = tiltOf(r, s);
         return { t: new Date(r.recorded_at).getTime(), tilt, litres: racked ? litresAt(s, tilt) : null };
       }),
     [readings, s, racked]
@@ -403,6 +410,7 @@ function SensorDetails({ s, onClose, onError, onDone }) {
         <select value={s.axis} disabled={busy} onChange={(e) => setAxis(e.target.value)}>
           <option value="pitch">Pitch</option>
           <option value="roll">Roll</option>
+          <option value="combined">Combined (pitch and roll along the tip direction)</option>
         </select>
       </label>
       {s.keg_id && <p className="muted">Changing the angle clears nothing, but set the level again afterwards.</p>}
