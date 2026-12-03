@@ -95,8 +95,11 @@ export default function KeezerCard({ activeBatch }) {
   );
 }
 
+const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
 function KegSlot({ s, readings, activeBatch, onChange }) {
   const [mode, setMode] = useState(null); // null | rack | level | sensor
+  const [levelPreset, setLevelPreset] = useState(null);
   const [err, setErr] = useState("");
   const readingAt = s.reading_at ? new Date(s.reading_at) : null;
   const stale = !readingAt || (Date.now() - readingAt.getTime()) / 60000 > STALE_MINUTES;
@@ -118,8 +121,43 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
 
   const done = () => {
     setMode(null);
+    setLevelPreset(null);
     setErr("");
     onChange();
+  };
+
+  // Knock / move warnings (worked out in the database), most specific first
+  let warning = null;
+  if (racked && !settling && mode === null) {
+    if (s.bump_suspected && s.bump_before_litres !== null) {
+      warning = {
+        text: `Looks like a bump at ${hm.format(new Date(s.bump_at))}: the level went from ${fmt(num(s.bump_before_litres), 1)} L to ${fmt(litres, 1)} L and then settled.`,
+        reset: num(s.bump_before_litres),
+        dismiss: "It was a pour",
+      };
+    } else if (s.level_rose) {
+      warning = {
+        text: `The level has gone up by ${fmt(num(s.rise_litres), 1)} L. Beer doesn't come back, so the sensor has probably been knocked.`,
+        reset: null,
+        dismiss: "I topped it up",
+      };
+    } else if (s.moved_sideways) {
+      warning = {
+        text: "The sensor looks like it has shifted on the keg (it has moved sideways, which a pour doesn't do).",
+        reset: null,
+        dismiss: "Nothing's moved",
+      };
+    }
+  }
+  const resetTo = async (l) => {
+    const { error } = await supabase.rpc("keg_set_level", { p_keg_id: s.keg_id, p_litres: l, p_recalibrate: false });
+    if (error) return setErr(error.message);
+    done();
+  };
+  const dismiss = async () => {
+    const { error } = await supabase.rpc("keg_dismiss_warning", { p_keg_id: s.keg_id });
+    if (error) return setErr(error.message);
+    done();
   };
 
   return (
@@ -133,6 +171,40 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
           {readingAt ? (stale ? "⚠ no reading for " + ago(readingAt).replace(" ago", "") : ago(readingAt)) : "no readings yet"}
         </span>
       </div>
+
+      {warning && (
+        <div className="keg-warning" role="alert">
+          <p>
+            <span aria-hidden="true">⚠ </span>
+            {warning.text}
+          </p>
+          <div className="batch-actions">
+            {warning.reset !== null && (
+              <button className="primary" onClick={() => resetTo(warning.reset)}>
+                Reset to {fmt(warning.reset, 1)} L
+              </button>
+            )}
+            <button
+              className="secondary"
+              onClick={() => {
+                setLevelPreset(warning.reset);
+                setMode("level");
+              }}
+            >
+              {warning.reset !== null ? "Other level" : "Set level"}
+            </button>
+            <button className="secondary" onClick={dismiss}>
+              {warning.dismiss}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {racked && !settling && s.last_bumpy && (
+        <p className="small muted">
+          The last reading was jolted, so this is the level from {s.level_at ? hm.format(new Date(s.level_at)) : "--"}.
+        </p>
+      )}
 
       {racked && !settling && (
         <>
@@ -175,7 +247,16 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
         />
       )}
       {mode === "level" && (
-        <LevelForm s={s} litres={litres} onCancel={() => setMode(null)} onError={setErr} onDone={done} />
+        <LevelForm
+          s={s}
+          litres={levelPreset ?? litres}
+          onCancel={() => {
+            setMode(null);
+            setLevelPreset(null);
+          }}
+          onError={setErr}
+          onDone={done}
+        />
       )}
       {mode === "sensor" && <SensorDetails s={s} onClose={() => setMode(null)} onError={setErr} onDone={done} />}
 
@@ -391,6 +472,14 @@ function SensorDetails({ s, onClose, onError, onDone }) {
             <dt>Zero</dt>
             <dd>
               {fmt(num(s.start_litres), 1)} L at {fmt(num(s.baseline_tilt), 3)}°
+            </dd>
+          </>
+        )}
+        {s.last_jolt !== null && (
+          <>
+            <dt>Last jolt</dt>
+            <dd>
+              {fmt(num(s.last_jolt), 1)}°/s · spread {fmt(num(s.last_spread), 3)}°
             </dd>
           </>
         )}

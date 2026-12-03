@@ -944,3 +944,20 @@ label.check input {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+
+.keg-warning {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f3dcc0;
+  border: 1px solid var(--warn);
+}
+
+.keg-warning p {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.keg-warning .batch-actions {
+  margin-bottom: 0;
+}
