@@ -1431,3 +1431,29 @@ span.star {
   color: var(--warn);
   font-weight: 600;
 }
+
+/* Just-saved note: scrolled to and briefly highlighted */
+.note {
+  scroll-margin-top: 12px;
+}
+
+.note-new {
+  animation: note-new 2.4s ease-out;
+}
+
+@keyframes note-new {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px var(--ink);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.note-saved {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #4e6233;
+}

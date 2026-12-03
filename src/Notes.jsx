@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase.js";
 import { TastingCard, TastingFields, TastingSummary, cleanTasting, emptyTasting } from "./Tasting.jsx";
 import { hasRatings } from "./tasting.js";
@@ -14,6 +14,8 @@ export default function Notes({ batch, style, refreshKey }) {
   const [tasting, setTasting] = useState(emptyTasting);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [justSaved, setJustSaved] = useState(null); // id of the note just added: scroll to it and highlight it
+  const listRef = useRef(null);
 
   const load = () =>
     supabase
@@ -38,14 +40,25 @@ export default function Notes({ batch, style, refreshKey }) {
     setBusy(true);
     const row = { batch_id: batch.id, kind, body: body.trim() };
     if (t && hasRatings(t)) row.tasting = t;
-    const { error } = await supabase.from("batch_notes").insert(row);
+    const { data, error } = await supabase.from("batch_notes").insert(row).select("id").single();
     setBusy(false);
     if (error) return setError(error.message);
     setBody("");
     setTasting(emptyTasting());
     setError("");
-    load();
+    // Close the long tasting form and take you to what you just saved
+    if (kind === "tasting") setKind("general");
+    setJustSaved(data?.id ?? null);
+    await load();
   }
+
+  useEffect(() => {
+    if (!justSaved) return;
+    const el = listRef.current?.querySelector(`[data-note="${justSaved}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const t = setTimeout(() => setJustSaved(null), 4000);
+    return () => clearTimeout(t);
+  }, [justSaved, notes]);
 
   async function remove(id) {
     const { error } = await supabase.from("batch_notes").delete().eq("id", id);
@@ -60,9 +73,14 @@ export default function Notes({ batch, style, refreshKey }) {
         <h2>Notes</h2>
         {error && <p className="error small">{error}</p>}
         {notes.length === 0 && <p className="muted small">No notes yet.</p>}
-        <ul className="notes">
+        <ul className="notes" ref={listRef}>
           {notes.map((nt) => (
-            <li key={nt.id} className={`note note-${nt.kind}`}>
+            <li key={nt.id} data-note={nt.id} className={`note note-${nt.kind} ${nt.id === justSaved ? "note-new" : ""}`}>
+              {nt.id === justSaved && (
+                <p className="note-saved" role="status">
+                  ✓ Saved
+                </p>
+              )}
               <div className="note-head small">
                 <span className="note-kind">{KINDS[nt.kind] || "Note"}</span>
                 <span className="muted">{when.format(new Date(nt.created_at))}</span>
