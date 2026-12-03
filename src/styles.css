@@ -1457,3 +1457,9 @@ span.star {
   font-weight: 800;
   color: #4e6233;
 }
+
+.status-warn .status-mute {
+  color: inherit;
+  font-size: inherit;
+  font-weight: 600;
+}

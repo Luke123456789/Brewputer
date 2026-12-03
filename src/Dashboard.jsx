@@ -65,6 +65,15 @@ function tempStatus(batch, reading, stale) {
 
 const TABS = ["fermenter", "keezer", "batches"];
 const LAST_TAB = "brewputer.tab";
+const MUTED_STALE = "brewputer.mutedStale"; // the last reading's time when "no data" was muted
+
+function readMuted() {
+  try {
+    return localStorage.getItem(MUTED_STALE);
+  } catch {
+    return null;
+  }
+}
 
 function parseRoute(path) {
   const [, t, id] = path.split("/");
@@ -158,7 +167,18 @@ export default function Dashboard() {
   const active = batches.find((b) => !b.ended_at) || null;
   const lastSeen = latest ? new Date(latest.recorded_at) : null;
   const stale = !!lastSeen && (Date.now() - lastSeen.getTime()) / 60000 > STALE_MINUTES;
-  const fermenterDot = stale || (!!active && tempStatus(active, latest, stale).offTarget);
+  // "No data from the CYD" can be muted until the CYD reports again; with nothing brewing it never lights the dot
+  const [mutedAt, setMutedAt] = useState(readMuted);
+  const muted = stale && !!latest && mutedAt === latest.recorded_at;
+  const muteStale = () => {
+    try {
+      localStorage.setItem(MUTED_STALE, latest.recorded_at);
+    } catch {
+      /* storage unavailable */
+    }
+    setMutedAt(latest.recorded_at);
+  };
+  const fermenterDot = (stale && !!active && !muted) || (!!active && tempStatus(active, latest, stale).offTarget);
   const keezerDot = keezerNeedsLook(kegs.sensors);
 
   // A batch detail link to the running batch shows it on the Fermenter tab instead
@@ -199,6 +219,8 @@ export default function Dashboard() {
           latest={latest}
           lastSeen={lastSeen}
           stale={stale}
+          muted={muted}
+          onMute={muteStale}
           refreshKey={refreshKey}
           onChanged={refresh}
           onError={setError}
@@ -364,7 +386,7 @@ function BatchList({ batches, loaded, go }) {
 
 // ---------- One batch: the running one (Fermenter tab) or a past one (Batches tab) ----------
 
-function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onError, onStartBatch }) {
+function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, onChanged, onError, onStartBatch }) {
   const [readings, setReadings] = useState([]);
   const [editing, setEditing] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -444,7 +466,7 @@ function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onEr
 
       {!finished && (
         <>
-          <StatusLine lastSeen={lastSeen} stale={stale} />
+          <StatusLine lastSeen={lastSeen} stale={stale} quiet={muted} onMute={onMute} />
 
           {offTarget && (
             <p className={`alert ${off > 0 ? "alert-hot" : "alert-cold"}`} role="alert">
@@ -601,14 +623,25 @@ function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onEr
   );
 }
 
-function StatusLine({ lastSeen, stale }) {
+/** Last CYD reading. quiet = shown grey (muted, or nothing brewing); onMute offers "Mute until it's back". */
+function StatusLine({ lastSeen, stale, quiet, onMute }) {
+  const warn = stale && !quiet;
   return (
-    <p className={`status ${stale ? "status-warn" : ""}`} role="status">
+    <p className={`status ${warn ? "status-warn" : ""}`} role="status">
       {lastSeen ? (
         <>
-          {stale && <span aria-hidden="true">⚠ </span>}
+          {warn && <span aria-hidden="true">⚠ </span>}
           {stale ? "No data from the CYD for " : "Last reading "}
           {ago(lastSeen).replace(" ago", stale ? "" : " ago")}
+          {stale && quiet && onMute && " · muted until it's back"}
+          {warn && onMute && (
+            <>
+              {" · "}
+              <button className="link status-mute" onClick={onMute}>
+                Mute until it's back
+              </button>
+            </>
+          )}
         </>
       ) : (
         "No readings yet"
@@ -632,7 +665,7 @@ function IdleFermenter({ latest, stale, lastSeen, onStartBatch }) {
 
   return (
     <>
-      <StatusLine lastSeen={lastSeen} stale={stale} />
+      <StatusLine lastSeen={lastSeen} stale={stale} quiet />
 
       <section className="tiles" aria-label="Current readings">
         <Tile label="Probe" value={fmt(num(r.probe_temp), 1)} unit="°C" />
