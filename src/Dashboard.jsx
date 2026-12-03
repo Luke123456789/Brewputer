@@ -6,6 +6,8 @@ import Report from "./Report.jsx";
 import Notes from "./Notes.jsx";
 import KeezerView, { keezerNeedsLook, keezerSummary, useKegStatus } from "./Kegs.jsx";
 import YeastPicker, { rangeText } from "./YeastPicker.jsx";
+import { StyleCard, StylePicker } from "./Tasting.jsx";
+import { styleById } from "./tasting.js";
 import { describeStep, validateProfile } from "./profile.js";
 
 const STALE_MINUTES = 20; // the CYD posts every 5 min, so three missed posts = stale
@@ -214,7 +216,7 @@ export default function Dashboard() {
   } else if (tab === "keezer") {
     title = "Keezer";
     meta = keezerSummary(kegs.sensors);
-    body = <KeezerView activeBatch={active} kegs={kegs} />;
+    body = <KeezerView activeBatch={active} kegs={kegs} batches={batches} />;
   } else if (batchId) {
     back = (
       <button className="link back" onClick={() => go("/batches")}>
@@ -419,6 +421,7 @@ function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onEr
   const expectedFg = og && yMid ? 1 + (og - 1) * (1 - yMid / 100) : null;
 
   const { profile, stepIdx, target, tol, off, offTarget, compareName } = tempStatus(batch, last, stale);
+  const style = styleById(batch.bjcp_style);
   const beerNow = num(last?.beer_temp);
   const probeNow = num(last?.probe_temp);
   const tempHint = (v) => {
@@ -507,7 +510,9 @@ function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onEr
 
       {!finished && <Report batch={batch} refreshKey={refreshKey} />}
 
-      <Notes batch={batch} refreshKey={refreshKey} />
+      <StyleCard style={style} og={og} fg={finished ? num(batch.fg) ?? sg : sg} abv={finished && num(batch.fg) && og ? (og - num(batch.fg)) * 131.25 : abv} fgIsFinal={finished} />
+
+      <Notes batch={batch} style={style} refreshKey={refreshKey} />
 
       <section className="card">
         <h2>Batch</h2>
@@ -709,6 +714,7 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
     yeast_atten_max: initial.yeast_atten_max != null ? Number(initial.yeast_atten_max) : null,
   });
   const [fg, setFg] = useState(initial.fg ? Number(initial.fg).toFixed(3) : "");
+  const [bjcpStyle, setBjcpStyle] = useState(initial.bjcp_style ?? null);
   const fgNum = fg.trim() === "" ? null : Number(fg);
   const fgValid = fgNum === null || (fgNum >= 0.98 && fgNum < 1.15);
   const [busy, setBusy] = useState(false);
@@ -739,6 +745,7 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
           og: ogNum,
           profile,
           temp_tolerance: tolNum,
+          bjcp_style: bjcpStyle,
           ...yeast,
           ...(initial.ended_at ? { fg: fgNum } : {}),
         });
@@ -775,6 +782,7 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
         </label>
       )}
       {!fgValid && <p className="error small">FG should be between 0.980 and 1.150</p>}
+      <StylePicker value={bjcpStyle} onChange={setBjcpStyle} />
       <YeastPicker value={yeast} onChange={setYeast} />
 
       {!showProfile ? (

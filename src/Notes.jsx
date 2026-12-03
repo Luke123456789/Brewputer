@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabase.js";
+import { TastingCard, TastingFields, TastingSummary, cleanTasting, emptyTasting } from "./Tasting.jsx";
+import { hasRatings } from "./tasting.js";
 
 const when = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const KINDS = { general: "Note", tasting: "Tasting", end: "Closing note" };
 
 /** Notes on a batch: add any time (tasting notes weeks later included). */
-export default function Notes({ batch, refreshKey }) {
+export default function Notes({ batch, style, refreshKey }) {
   const [notes, setNotes] = useState([]);
   const [kind, setKind] = useState(batch.ended_at ? "tasting" : "general");
   const [body, setBody] = useState("");
+  const [tasting, setTasting] = useState(emptyTasting);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -26,14 +29,21 @@ export default function Notes({ batch, refreshKey }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batch.id, batch.ended_at, refreshKey]);
 
+  const t = kind === "tasting" ? cleanTasting(tasting) : null;
+  const canSave = body.trim() || (t && hasRatings(t));
+
   async function add(e) {
     e.preventDefault();
-    if (!body.trim()) return;
+    if (!canSave) return;
     setBusy(true);
-    const { error } = await supabase.from("batch_notes").insert({ batch_id: batch.id, kind, body: body.trim() });
+    const row = { batch_id: batch.id, kind, body: body.trim() };
+    if (t && hasRatings(t)) row.tasting = t;
+    const { error } = await supabase.from("batch_notes").insert(row);
     setBusy(false);
     if (error) return setError(error.message);
     setBody("");
+    setTasting(emptyTasting());
+    setError("");
     load();
   }
 
@@ -44,50 +54,55 @@ export default function Notes({ batch, refreshKey }) {
   }
 
   return (
-    <section className="card">
-      <h2>Notes</h2>
-      {error && <p className="error small">{error}</p>}
-      {notes.length === 0 && <p className="muted small">No notes yet.</p>}
-      <ul className="notes">
-        {notes.map((nt) => (
-          <li key={nt.id} className={`note note-${nt.kind}`}>
-            <div className="note-head small">
-              <span className="note-kind">{KINDS[nt.kind] || "Note"}</span>
-              <span className="muted">{when.format(new Date(nt.created_at))}</span>
-              <DeleteLink onConfirm={() => remove(nt.id)} />
-            </div>
-            <p className="note-body">{nt.body}</p>
-          </li>
-        ))}
-      </ul>
-      <form className="note-form" onSubmit={add}>
-        <div className="note-kinds" role="radiogroup" aria-label="Note type">
-          {["general", "tasting"].map((k) => (
-            <button
-              type="button"
-              key={k}
-              role="radio"
-              aria-checked={kind === k}
-              className={kind === k ? "chip chip-on" : "chip"}
-              onClick={() => setKind(k)}
-            >
-              {KINDS[k]}
-            </button>
+    <>
+      <TastingCard notes={notes} style={style} />
+      <section className="card">
+        <h2>Notes</h2>
+        {error && <p className="error small">{error}</p>}
+        {notes.length === 0 && <p className="muted small">No notes yet.</p>}
+        <ul className="notes">
+          {notes.map((nt) => (
+            <li key={nt.id} className={`note note-${nt.kind}`}>
+              <div className="note-head small">
+                <span className="note-kind">{KINDS[nt.kind] || "Note"}</span>
+                <span className="muted">{when.format(new Date(nt.created_at))}</span>
+                <DeleteLink onConfirm={() => remove(nt.id)} />
+              </div>
+              {nt.tasting && <TastingSummary tasting={nt.tasting} style={style} />}
+              {nt.body && <p className="note-body">{nt.body}</p>}
+            </li>
           ))}
-        </div>
-        <textarea
-          rows={3}
-          value={body}
-          maxLength={5000}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder={kind === "tasting" ? "Appearance, aroma, flavour, mouthfeel…" : "Dry hopped, gravity sample, anything worth remembering…"}
-          aria-label="Note"
-        />
-        <button type="submit" className="primary" disabled={busy || !body.trim()}>
-          {busy ? "Saving…" : "Add note"}
-        </button>
-      </form>
-    </section>
+        </ul>
+        <form className="note-form" onSubmit={add}>
+          <div className="note-kinds" role="radiogroup" aria-label="Note type">
+            {["general", "tasting"].map((k) => (
+              <button
+                type="button"
+                key={k}
+                role="radio"
+                aria-checked={kind === k}
+                className={kind === k ? "chip chip-on" : "chip"}
+                onClick={() => setKind(k)}
+              >
+                {KINDS[k]}
+              </button>
+            ))}
+          </div>
+          {kind === "tasting" && <TastingFields value={tasting} onChange={setTasting} style={style} />}
+          <textarea
+            rows={3}
+            value={body}
+            maxLength={5000}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={kind === "tasting" ? "Anything else? (optional)" : "Dry hopped, gravity sample, anything worth remembering…"}
+            aria-label="Note"
+          />
+          <button type="submit" className="primary" disabled={busy || !canSave}>
+            {busy ? "Saving…" : kind === "tasting" ? "Save tasting" : "Add note"}
+          </button>
+        </form>
+      </section>
+    </>
   );
 }
 

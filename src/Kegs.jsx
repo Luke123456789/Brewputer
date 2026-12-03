@@ -3,6 +3,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { supabase } from "./supabase.js";
 import { COLORS } from "./Charts.jsx";
 import { COLOURS, guessColour, kegColours } from "./beerColour.js";
+import { styleById, styleColour } from "./tasting.js";
 
 // Keg levels from the tilt plates. Each sensor (keezer slot) has at most one keg racked on it.
 // Litres = level when last zeroed + (angle now - angle at zero) / degrees per litre.
@@ -91,7 +92,7 @@ export function keezerSummary(sensors) {
   return `${racked.length} keg${racked.length === 1 ? "" : "s"} · ${litres.toFixed(1)} L`;
 }
 
-export default function KeezerView({ activeBatch, kegs }) {
+export default function KeezerView({ activeBatch, kegs, batches = [] }) {
   const { sensors, error, loaded, reload } = kegs;
   const [history, setHistory] = useState({}); // device -> readings
   const [histError, setHistError] = useState("");
@@ -143,7 +144,13 @@ export default function KeezerView({ activeBatch, kegs }) {
       )}
       {sensors.map((s) => (
         <section className="card keg" key={s.device}>
-          <KegSlot s={s} readings={history[s.device] || []} activeBatch={activeBatch} onChange={reload} />
+          <KegSlot
+            s={s}
+            readings={history[s.device] || []}
+            activeBatch={activeBatch}
+            styleHex={styleColour(styleById(batches.find((b) => b.id === s.batch_id)?.bjcp_style))}
+            onChange={reload}
+          />
         </section>
       ))}
     </>
@@ -152,7 +159,7 @@ export default function KeezerView({ activeBatch, kegs }) {
 
 const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-function KegSlot({ s, readings, activeBatch, onChange }) {
+function KegSlot({ s, readings, activeBatch, styleHex, onChange }) {
   const [mode, setMode] = useState(null); // null | rack | level | sensor | colour
   const [levelPreset, setLevelPreset] = useState(null);
   const [err, setErr] = useState("");
@@ -268,7 +275,7 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
             aria-label="Change beer colour"
             aria-expanded={mode === "colour"}
           >
-            <PintGlass pct={pct === null ? null : steps * 5} stale={stale} colours={kegColours(s.colour, s.name)} />
+            <PintGlass pct={pct === null ? null : steps * 5} stale={stale} colours={kegColours(s.colour || styleHex, s.name)} />
           </button>
           <div>
             <div className="keg-level">
@@ -321,6 +328,7 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
       {mode === "colour" && (
         <ColourEdit
           s={s}
+          styleHex={styleHex}
           onCancel={() => setMode(null)}
           onError={setErr}
           onDone={done}
@@ -434,8 +442,10 @@ function PintGlass({ pct, stale, colours }) {
 }
 
 /** Swatches: "From the name" (stored as null) plus the presets. */
-function ColourPicker({ name, value, onChange }) {
-  const guessed = COLOURS.find((c) => c.id === guessColour(name));
+function ColourPicker({ name, styleHex, value, onChange }) {
+  const guessed = styleHex
+    ? { beer: styleHex, label: "From style" }
+    : COLOURS.find((c) => c.id === guessColour(name));
   const swatch = (c, selected, label, onClick) => (
     <button
       type="button"
@@ -454,14 +464,14 @@ function ColourPicker({ name, value, onChange }) {
     <div className="colour-picker">
       <span className="field-label">Beer colour</span>
       <div className="swatches" role="radiogroup" aria-label="Beer colour">
-        {swatch(guessed, value === null, `Auto (${guessed.label.toLowerCase()})`, () => onChange(null))}
+        {swatch(guessed, value === null, styleHex ? "Auto (style)" : `Auto (${guessed.label.toLowerCase()})`, () => onChange(null))}
         {COLOURS.map((c) => swatch(c, value?.toLowerCase() === c.beer.toLowerCase(), c.label, () => onChange(c.beer)))}
       </div>
     </div>
   );
 }
 
-function ColourEdit({ s, onCancel, onError, onDone }) {
+function ColourEdit({ s, styleHex, onCancel, onError, onDone }) {
   const [colour, setColour] = useState(s.colour ?? null);
   const [busy, setBusy] = useState(false);
   return (
@@ -476,7 +486,7 @@ function ColourEdit({ s, onCancel, onError, onDone }) {
         onDone();
       }}
     >
-      <ColourPicker name={s.name} value={colour} onChange={setColour} />
+      <ColourPicker name={s.name} styleHex={styleHex} value={colour} onChange={setColour} />
       <div className="batch-actions">
         <button type="submit" className="primary" disabled={busy}>
           {busy ? "Saving…" : "Save colour"}
@@ -559,7 +569,7 @@ function RackForm({ slot, activeBatch, replacing, onCancel, onError, onDone }) {
           <input value={capacity} inputMode="decimal" onChange={(e) => setCapacity(e.target.value)} />
         </label>
       </div>
-      <ColourPicker name={name} value={colour} onChange={setColour} />
+      <ColourPicker name={name} styleHex={link ? styleColour(styleById(activeBatch?.bjcp_style)) : null} value={colour} onChange={setColour} />
       <p className="muted small">
         Put the keg on the plate and connect the lines; the zero is taken from the first reading 5 minutes or more
         after you save.
