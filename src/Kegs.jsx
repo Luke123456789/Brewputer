@@ -188,19 +188,16 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
       warning = {
         text: `Looks like a bump at ${hm.format(new Date(s.bump_at))}: the level went from ${fmt(num(s.bump_before_litres), 1)} L to ${fmt(litres, 1)} L and then settled.`,
         reset: num(s.bump_before_litres),
-        dismiss: "It was a pour",
       };
     } else if (s.level_rose) {
       warning = {
         text: `The level has gone up by ${fmt(num(s.rise_litres), 1)} L. Beer doesn't come back, so the sensor has probably been knocked.`,
         reset: null,
-        dismiss: "I topped it up",
       };
     } else if (s.moved_sideways) {
       warning = {
         text: "The sensor looks like it has shifted on the keg (it has moved sideways, which a pour doesn't do).",
         reset: null,
-        dismiss: "Nothing's moved",
       };
     }
   }
@@ -249,9 +246,10 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
               {warning.reset !== null ? "Other level" : "Set level"}
             </button>
             <button className="secondary" onClick={dismiss}>
-              {warning.dismiss}
+              Ignore it
             </button>
           </div>
+          <p className="keg-warning-note">Ignore it keeps the level at {fmt(litres, 1)} L and clears this warning.</p>
         </div>
       )}
 
