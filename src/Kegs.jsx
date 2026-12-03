@@ -207,18 +207,17 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
       )}
 
       {racked && !settling && (
-        <>
-          <div className="keg-level">
-            <span className="keg-litres">{fmt(litres, 1)}</span>
-            <span className="muted"> of {fmt(capacity, 0)} L</span>
-            <span className="keg-pct">{pct === null ? "" : `${Math.round(pct / 5) * 5}%`}</span>
+        <div className="keg-body">
+          <PintGlass pct={pct === null ? null : steps * 5} stale={stale} />
+          <div>
+            <div className="keg-level">
+              <span className="keg-litres">{fmt(litres, 1)}</span>
+              <span className="muted"> of {fmt(capacity, 0)} L</span>
+            </div>
+            <div className="keg-pct">{pct === null ? "--" : `${steps * 5}% left`}</div>
+            {litres !== null && <div className="small muted">{pintsText(litres)}</div>}
           </div>
-          <div className="keg-bar" role="img" aria-label={`About ${Math.round((pct ?? 0) / 5) * 5}% full`}>
-            {Array.from({ length: 20 }, (_, i) => (
-              <span key={i} className={i < steps ? "on" : ""} />
-            ))}
-          </div>
-        </>
+        </div>
       )}
       {settling && (
         <p className="small muted">
@@ -288,6 +287,79 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Nonic pint: tapers out from the base, bulge just under the rim
+const GLASS = "M10 4 L54 4 C55 9 58 13 57 19 L49 96 L15 96 L7 19 C6 13 9 9 10 4 Z";
+const BEER_BOTTOM = 90; // top of the thick glass base
+const BEER_TOP = 15; // a full keg fills to here, leaving room for the head
+const R0 = 17.6; // inside half-width at the base
+const R1 = 24.6; // inside half-width at the full line
+
+/** Height (y) of the beer for a fill percentage, by volume: the glass is a cone, so it's not linear. */
+function beerLine(pct) {
+  const r = Math.cbrt(R0 ** 3 + (pct / 100) * (R1 ** 3 - R0 ** 3));
+  const f = (r - R0) / (R1 - R0);
+  return BEER_BOTTOM - f * (BEER_BOTTOM - BEER_TOP);
+}
+
+function pintsText(litres) {
+  const n = Math.floor(litres / 0.568);
+  return n < 1 ? (litres > 0.05 ? "Less than a pint" : "Empty") : `About ${n} pint${n === 1 ? "" : "s"}`;
+}
+
+function PintGlass({ pct, stale }) {
+  const p = pct === null ? 0 : Math.max(0, Math.min(100, pct));
+  const y = beerLine(p);
+  const head = p > 0 ? Math.min(6, 2 + p / 20) : 0;
+  const id = useMemo(() => Math.random().toString(36).slice(2), []);
+  const bubbles = [
+    [24, 0.25, 1.1],
+    [38, 0.55, 0.9],
+    [30, 0.8, 1.3],
+    [42, 0.3, 0.7],
+  ];
+  return (
+    <svg
+      className={`pint ${stale ? "pint-stale" : ""}`}
+      viewBox="0 0 64 100"
+      role="img"
+      aria-label={pct === null ? "Level unknown" : `Pint glass about ${p}% full`}
+    >
+      <defs>
+        <clipPath id={`in-${id}`}>
+          <path d={GLASS} />
+        </clipPath>
+        <linearGradient id={`beer-${id}`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#B8701A" />
+          <stop offset="0.45" stopColor="#E3A63E" />
+          <stop offset="1" stopColor="#B06614" />
+        </linearGradient>
+      </defs>
+      <g clipPath={`url(#in-${id})`}>
+        <rect x="0" y="0" width="64" height="100" fill="rgba(255,255,255,0.18)" />
+        {p > 0 && (
+          <>
+            <rect x="0" y={y} width="64" height={BEER_BOTTOM - y} fill={`url(#beer-${id})`} />
+            {/* Head: bright, with a bubbly top and a shadow where it meets the beer */}
+            <rect x="0" y={y - head} width="64" height={head + 0.5} fill="#FFFDF5" />
+            {[4, 12, 20, 28, 36, 44, 52, 60].map((cx, i) => (
+              <circle key={cx} cx={cx} cy={y - head} r={i % 2 ? 3.2 : 4} fill="#FFFDF5" />
+            ))}
+            <rect x="0" y={y} width="64" height="1.6" fill="rgba(120,62,8,0.45)" />
+            {bubbles.map(([x, at, r], i) =>
+              BEER_BOTTOM - y > 12 ? (
+                <circle key={i} cx={x} cy={BEER_BOTTOM - at * (BEER_BOTTOM - y - 4)} r={r} fill="rgba(255,250,235,0.7)" />
+              ) : null
+            )}
+          </>
+        )}
+        <rect x="0" y={BEER_BOTTOM} width="64" height="10" fill="rgba(17,17,17,0.12)" />
+        <path d="M13 22 L18 86" stroke="rgba(255,255,255,0.7)" strokeWidth="2.5" strokeLinecap="round" />
+      </g>
+      <path d={GLASS} fill="none" stroke="var(--ink)" strokeWidth="2.5" strokeLinejoin="round" />
+    </svg>
   );
 }
 

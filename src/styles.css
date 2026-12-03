@@ -869,11 +869,30 @@ label.inline input {
   color: var(--warn);
 }
 
+.keg-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 8px 0 10px;
+}
+
+.pint {
+  flex: none;
+  width: 58px;
+  height: 90px;
+  overflow: visible;
+}
+
+/* No recent reading: the glass goes flat */
+.pint-stale {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
 .keg-level {
   display: flex;
   align-items: baseline;
   gap: 4px;
-  margin-top: 4px;
 }
 
 .keg-litres {
@@ -883,28 +902,9 @@ label.inline input {
 }
 
 .keg-pct {
-  margin-left: auto;
   font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-/* 20 segments of 5% */
-.keg-bar {
-  display: grid;
-  grid-template-columns: repeat(20, 1fr);
-  gap: 2px;
-  margin: 6px 0 10px;
-}
-
-.keg-bar span {
-  height: 14px;
-  border-radius: 2px;
-  background: var(--rule);
-}
-
-.keg-bar span.on {
-  background: var(--ink);
 }
 
 .keg-actions {
