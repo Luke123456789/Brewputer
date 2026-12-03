@@ -39,19 +39,71 @@ function litresAt(s, tilt) {
   return Math.max(0, Math.min(num(s.capacity_litres), l));
 }
 
-export default function KeezerCard({ activeBatch }) {
+/** keg_status for every sensor, refreshed every minute and when the app comes back to the foreground. */
+export function useKegStatus() {
   const [sensors, setSensors] = useState([]);
-  const [history, setHistory] = useState({}); // device -> readings
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
 
-  const load = useCallback(async () => {
+  const reload = useCallback(async () => {
     const { data, error } = await supabase.from("keg_status").select("*").order("slot");
     if (error) return setError(error.message);
-    setSensors(data);
+    setSensors(data || []);
+    setError("");
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const again = () => document.visibilityState === "visible" && reload();
+    document.addEventListener("visibilitychange", again);
+    const t = setInterval(again, 60 * 1000);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      clearInterval(t);
+    };
+  }, [reload]);
+
+  return { sensors, error, loaded, reload };
+}
+
+const isStale = (s) => !s.reading_at || (Date.now() - new Date(s.reading_at).getTime()) / 60000 > STALE_MINUTES;
+const LOW_PCT = 10;
+
+/** Does anything in the keezer need a look? (drives the dot on the tab) */
+export function keezerNeedsLook(sensors) {
+  return sensors.some(
+    (s) =>
+      s.keg_id &&
+      (isStale(s) ||
+        s.bump_suspected ||
+        s.level_rose ||
+        s.moved_sideways ||
+        (num(s.litres) !== null && num(s.capacity_litres) && (num(s.litres) / num(s.capacity_litres)) * 100 < LOW_PCT))
+  );
+}
+
+/** Header summary, e.g. "2 kegs · 14.6 L" */
+export function keezerSummary(sensors) {
+  const racked = sensors.filter((s) => s.keg_id);
+  if (!racked.length) return sensors.length ? "Nothing on tap" : "";
+  const litres = racked.reduce((t, s) => t + (num(s.litres) ?? 0), 0);
+  return `${racked.length} keg${racked.length === 1 ? "" : "s"} · ${litres.toFixed(1)} L`;
+}
+
+export default function KeezerView({ activeBatch, kegs }) {
+  const { sensors, error, loaded, reload } = kegs;
+  const [history, setHistory] = useState({}); // device -> readings
+  const [histError, setHistError] = useState("");
+  // Reload history when a keg is racked or the sensor list changes, and on every status refresh
+  const key = sensors.map((s) => `${s.device}:${s.racked_at}:${s.reading_at}`).join("|");
+
+  useEffect(() => {
+    if (!sensors.length) return;
+    let live = true;
     const since = new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString();
-    const results = await Promise.all(
-      data.map((s) =>
+    Promise.all(
+      sensors.map((s) =>
         supabase
           .from("keg_readings")
           .select("recorded_at,pitch,roll")
@@ -60,39 +112,41 @@ export default function KeezerCard({ activeBatch }) {
           .order("recorded_at", { ascending: true })
           .limit(5000)
       )
-    );
-    const h = {};
-    results.forEach((res, i) => {
-      if (res.error) setError(res.error.message);
-      h[data[i].device] = res.data || [];
+    ).then((results) => {
+      if (!live) return;
+      const h = {};
+      let err = "";
+      results.forEach((res, i) => {
+        if (res.error) err = res.error.message;
+        h[sensors[i].device] = res.data || [];
+      });
+      setHistory(h);
+      setHistError(err);
     });
-    setHistory(h);
-    setError("");
-    setLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    load();
-    const again = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", again);
-    const t = setInterval(again, 60 * 1000);
     return () => {
-      document.removeEventListener("visibilitychange", again);
-      clearInterval(t);
+      live = false;
     };
-  }, [load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
-  if (!loaded && !error) return null;
-  if (loaded && sensors.length === 0) return null;
+  if (!loaded && !error) return <p className="centre muted">Loading…</p>;
 
   return (
-    <section className="card keezer">
-      <h2>Keezer</h2>
-      {error && <p className="error small">{error}</p>}
+    <>
+      {(error || histError) && <p className="error banner">{error || histError}</p>}
+      {loaded && sensors.length === 0 && (
+        <section className="card">
+          <p className="muted small">
+            No keg sensors have reported yet. Once a tiltometer posts its first reading, its keg shows up here.
+          </p>
+        </section>
+      )}
       {sensors.map((s) => (
-        <KegSlot key={s.device} s={s} readings={history[s.device] || []} activeBatch={activeBatch} onChange={load} />
+        <section className="card keg" key={s.device}>
+          <KegSlot s={s} readings={history[s.device] || []} activeBatch={activeBatch} onChange={reload} />
+        </section>
       ))}
-    </section>
+    </>
   );
 }
 
@@ -162,7 +216,7 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
   };
 
   return (
-    <div className="keg">
+    <div>
       <div className="keg-head">
         <span className="keg-name">
           <span className="muted">Keg {s.slot} · </span>

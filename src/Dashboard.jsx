@@ -4,7 +4,7 @@ import { AngleChart, GravityChart, TempChart } from "./Charts.jsx";
 import ProfileEditor from "./ProfileEditor.jsx";
 import Report from "./Report.jsx";
 import Notes from "./Notes.jsx";
-import KeezerCard from "./Kegs.jsx";
+import KeezerView, { keezerNeedsLook, keezerSummary, useKegStatus } from "./Kegs.jsx";
 import YeastPicker, { rangeText } from "./YeastPicker.jsx";
 import { describeStep, validateProfile } from "./profile.js";
 
@@ -35,76 +35,357 @@ function until(date) {
   return "in " + (d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`);
 }
 
-export default function Dashboard() {
-  const [batches, setBatches] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
-  const [readings, setReadings] = useState([]);
-  const [latest, setLatest] = useState(null);
-  const [error, setError] = useState("");
-  const [showNew, setShowNew] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [ending, setEnding] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [browsing, setBrowsing] = useState(false); // viewing past batches while no brew is running
+const dayOf = (b) =>
+  Math.floor(((b.ended_at ? new Date(b.ended_at) : new Date()) - new Date(b.started_at)) / 86400000) + 1;
 
-  const active = batches.find((b) => !b.ended_at) || null;
-  const selected = batches.find((b) => b.id === selectedId) || active || batches[0] || null;
+/** Where the beer should be right now, and whether it's outside the tolerance. */
+function tempStatus(batch, reading, stale) {
+  const profile = Array.isArray(batch?.profile) && batch.profile.length ? batch.profile : null;
+  const stepIdx = profile ? Math.min(batch.step_index || 0, profile.length - 1) : 0;
+  const target = profile && !batch.ended_at ? Number(profile[stepIdx].temp) : null;
+  const tol = num(batch?.temp_tolerance) ?? 1;
+  const beerNow = num(reading?.beer_temp);
+  const probeNow = num(reading?.probe_temp);
+  const compareTemp = beerNow ?? probeNow;
+  const off = target !== null && compareTemp !== null && !stale ? compareTemp - target : null;
+  return {
+    profile,
+    stepIdx,
+    target,
+    tol,
+    off,
+    offTarget: off !== null && Math.abs(off) > tol,
+    compareName: beerNow !== null ? "Beer" : "Probe",
+  };
+}
 
-  const loadBatches = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("batches")
-      .select("*")
-      .order("started_at", { ascending: false });
-    if (error) return setError(error.message);
-    setBatches(data);
+// ---------- Routing: /fermenter, /keezer, /batches, /batches/:id ----------
+
+const TABS = ["fermenter", "keezer", "batches"];
+const LAST_TAB = "brewputer.tab";
+
+function parseRoute(path) {
+  const [, t, id] = path.split("/");
+  return TABS.includes(t) ? { tab: t, batchId: t === "batches" && id ? decodeURIComponent(id) : null } : null;
+}
+
+function useRoute() {
+  const [route, setRoute] = useState(() => {
+    const r = parseRoute(window.location.pathname);
+    if (r) return r;
+    // "/" (home-screen icon, sign-in link): reopen the last tab
+    let last = null;
+    try {
+      last = localStorage.getItem(LAST_TAB);
+    } catch {
+      /* storage unavailable */
+    }
+    const tab = TABS.includes(last) ? last : "fermenter";
+    window.history.replaceState(null, "", `/${tab}`);
+    return { tab, batchId: null };
+  });
+
+  useEffect(() => {
+    const onPop = () => setRoute(parseRoute(window.location.pathname) || { tab: "fermenter", batchId: null });
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const loadReadings = useCallback(async (batchId) => {
-    const [{ data: rows, error: e1 }, { data: last, error: e2 }] = await Promise.all([
-      batchId
-        ? supabase
-            .from("readings")
-            .select("*")
-            .eq("batch_id", batchId)
-            .order("recorded_at", { ascending: true })
-            .limit(5000)
-        : Promise.resolve({ data: [] }),
-      supabase.from("readings").select("*").order("recorded_at", { ascending: false }).limit(1),
-    ]);
-    if (e1 || e2) return setError((e1 || e2).message);
-    setReadings(rows || []);
-    setLatest(last?.[0] || null);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_TAB, route.tab);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [route.tab]);
+
+  const go = useCallback((path, { replace = false } = {}) => {
+    if (path !== window.location.pathname) window.history[replace ? "replaceState" : "pushState"](null, "", path);
+    setRoute(parseRoute(path));
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  return { ...route, go };
+}
+
+// ---------- App shell ----------
+
+export default function Dashboard() {
+  const { tab, batchId, go } = useRoute();
+  const [batches, setBatches] = useState([]);
+  const [batchesLoaded, setBatchesLoaded] = useState(false);
+  const [latest, setLatest] = useState(null);
+  const [error, setError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const kegs = useKegStatus();
+
+  const loadBatches = useCallback(async () => {
+    const { data, error } = await supabase.from("batches").select("*").order("started_at", { ascending: false });
+    if (error) return setError(error.message);
+    setBatches(data);
+    setBatchesLoaded(true);
+  }, []);
+
+  const loadLatest = useCallback(async () => {
+    const { data, error } = await supabase.from("readings").select("*").order("recorded_at", { ascending: false }).limit(1);
+    if (error) return setError(error.message);
+    setLatest(data?.[0] || null);
   }, []);
 
   const refresh = useCallback(async () => {
     setError("");
     setRefreshKey((k) => k + 1);
-    await loadBatches();
-  }, [loadBatches]);
+    await Promise.all([loadBatches(), loadLatest()]);
+  }, [loadBatches, loadLatest]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    loadReadings(selected?.id);
-  }, [selected?.id, loadReadings]);
-
   // Refresh when the app comes back to the foreground, and every 5 minutes while open
   useEffect(() => {
-    const again = () => {
-      if (document.visibilityState === "visible") {
-        refresh();
-        loadReadings(selected?.id);
-      }
-    };
+    const again = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", again);
     const t = setInterval(again, 5 * 60 * 1000);
     return () => {
       document.removeEventListener("visibilitychange", again);
       clearInterval(t);
     };
-  }, [refresh, loadReadings, selected?.id]);
+  }, [refresh]);
+
+  const active = batches.find((b) => !b.ended_at) || null;
+  const lastSeen = latest ? new Date(latest.recorded_at) : null;
+  const stale = !!lastSeen && (Date.now() - lastSeen.getTime()) / 60000 > STALE_MINUTES;
+  const fermenterDot = stale || (!!active && tempStatus(active, latest, stale).offTarget);
+  const keezerDot = keezerNeedsLook(kegs.sensors);
+
+  // A batch detail link to the running batch shows it on the Fermenter tab instead
+  const detail = tab === "batches" && batchId ? batches.find((b) => String(b.id) === batchId) || null : null;
+  useEffect(() => {
+    if (detail && !detail.ended_at) go("/fermenter", { replace: true });
+  }, [detail, go]);
+
+  const startBatch = async (fields) => {
+    const now = new Date().toISOString();
+    if (active) {
+      const { error } = await supabase.from("batches").update({ ended_at: now }).eq("id", active.id);
+      if (error) return setError(error.message);
+    }
+    const { fg: _ignored, ...rest } = fields;
+    const { error } = await supabase
+      .from("batches")
+      .insert({ ...rest, name: rest.name || "Untitled brew", started_at: now })
+      .select()
+      .single();
+    if (error) return setError(error.message);
+    refresh();
+  };
+
+  let title = "";
+  let meta = "";
+  let back = null;
+  let body = null;
+
+  if (tab === "fermenter") {
+    if (active) {
+      title = active.name;
+      meta = `Day ${dayOf(active)}`;
+      body = (
+        <BatchView
+          key={active.id}
+          batch={active}
+          latest={latest}
+          lastSeen={lastSeen}
+          stale={stale}
+          refreshKey={refreshKey}
+          onChanged={refresh}
+          onError={setError}
+          onStartBatch={startBatch}
+        />
+      );
+    } else {
+      title = batchesLoaded ? "No current brew" : "";
+      body = batchesLoaded ? (
+        <IdleFermenter latest={latest} stale={stale} lastSeen={lastSeen} onStartBatch={startBatch} />
+      ) : (
+        <p className="centre muted">Loading…</p>
+      );
+    }
+  } else if (tab === "keezer") {
+    title = "Keezer";
+    meta = keezerSummary(kegs.sensors);
+    body = <KeezerView activeBatch={active} kegs={kegs} />;
+  } else if (batchId) {
+    back = (
+      <button className="link back" onClick={() => go("/batches")}>
+        ‹ All batches
+      </button>
+    );
+    if (detail) {
+      title = detail.name;
+      meta = dateFmt.format(new Date(detail.started_at));
+      body = (
+        <BatchView
+          key={detail.id}
+          batch={detail}
+          latest={latest}
+          lastSeen={lastSeen}
+          stale={stale}
+          refreshKey={refreshKey}
+          onChanged={refresh}
+          onError={setError}
+        />
+      );
+    } else {
+      title = batchesLoaded ? "Batch not found" : "";
+      body = batchesLoaded ? null : <p className="centre muted">Loading…</p>;
+    }
+  } else {
+    title = "Batches";
+    meta = batches.length ? `${batches.length} brewed` : "";
+    body = <BatchList batches={batches} loaded={batchesLoaded} go={go} />;
+  }
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="top-row">
+          {back || <h1 className="brand">Brewputer</h1>}
+          <button className="link" onClick={() => supabase.auth.signOut()}>
+            Sign out
+          </button>
+        </div>
+        <div className="beer">
+          <span className="beer-name">{title}</span>
+          {meta && <span className="beer-meta">{meta}</span>}
+        </div>
+      </header>
+
+      {error && <p className="error banner">{error}</p>}
+
+      <main>{body}</main>
+
+      <TabBar
+        tab={tab}
+        dots={{ fermenter: fermenterDot, keezer: keezerDot }}
+        onSelect={(t) => go(t === tab && t === "batches" && !batchId ? "/batches" : `/${t}`)}
+      />
+    </div>
+  );
+}
+
+// ---------- Tab bar ----------
+
+const ICONS = {
+  // Carboy
+  fermenter: (
+    <path d="M9.5 3h5M10.5 3v3.2C7.4 7.2 5.5 9.7 5.5 13v5.5A2.5 2.5 0 0 0 8 21h8a2.5 2.5 0 0 0 2.5-2.5V13c0-3.3-1.9-5.8-5-6.8V3M5.5 14h13" />
+  ),
+  // Pint glass
+  keezer: <path d="M6 3.5h12l-1.7 16.6a1 1 0 0 1-1 .9H8.7a1 1 0 0 1-1-.9L6 3.5zM6.5 8h11" />,
+  // List
+  batches: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
+};
+const LABELS = { fermenter: "Fermenter", keezer: "Keezer", batches: "Batches" };
+
+function TabBar({ tab, dots, onSelect }) {
+  return (
+    <nav className="tabbar" aria-label="Sections">
+      {TABS.map((t) => (
+        <a
+          key={t}
+          href={`/${t}`}
+          className={`tab ${tab === t ? "tab-on" : ""}`}
+          aria-current={tab === t ? "page" : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            onSelect(t);
+          }}
+        >
+          <span className="tab-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {ICONS[t]}
+            </svg>
+            {dots[t] && <span className="tab-dot" />}
+          </span>
+          <span className="tab-label">{LABELS[t]}</span>
+          {dots[t] && <span className="sr-only"> (needs a look)</span>}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+// ---------- Batches tab ----------
+
+function BatchList({ batches, loaded, go }) {
+  if (!loaded) return <p className="centre muted">Loading…</p>;
+  if (!batches.length)
+    return (
+      <section className="card">
+        <p className="muted small">No batches yet. Start one from the Fermenter tab.</p>
+      </section>
+    );
+  return (
+    <section className="card">
+      <ul className="batch-list">
+        {batches.map((b) => (
+          <li key={b.id}>
+            <a
+              href={b.ended_at ? `/batches/${b.id}` : "/fermenter"}
+              className={`batch-item ${b.ended_at ? "" : "current"}`}
+              onClick={(e) => {
+                e.preventDefault();
+                go(b.ended_at ? `/batches/${b.id}` : "/fermenter");
+              }}
+            >
+              <span>
+                {b.name}
+                {b.summary?.abv != null && (
+                  <span className="muted small batch-sub">
+                    {Number(b.summary.abv).toFixed(1)}% · FG {Number(b.summary.fg).toFixed(3)}
+                    {b.summary.attenuation != null && ` · ${Math.round(b.summary.attenuation)}% att.`}
+                  </span>
+                )}
+              </span>
+              <span className="muted small batch-date">
+                {dateFmt.format(new Date(b.started_at))}
+                {b.ended_at ? "" : " · in the fermenter"}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// ---------- One batch: the running one (Fermenter tab) or a past one (Batches tab) ----------
+
+function BatchView({ batch, latest, lastSeen, stale, refreshKey, onChanged, onError, onStartBatch }) {
+  const [readings, setReadings] = useState([]);
+  const [editing, setEditing] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const finished = !!batch.ended_at;
+
+  useEffect(() => {
+    let live = true;
+    supabase
+      .from("readings")
+      .select("*")
+      .eq("batch_id", batch.id)
+      .order("recorded_at", { ascending: true })
+      .limit(5000)
+      .then(({ data, error }) => {
+        if (!live) return;
+        if (error) onError(error.message);
+        else setReadings(data || []);
+      });
+    return () => {
+      live = false;
+    };
+  }, [batch.id, refreshKey, onError]);
 
   const points = useMemo(
     () =>
@@ -119,46 +400,27 @@ export default function Dashboard() {
     [readings]
   );
 
-  // Stats for the selected batch: latest reading in that batch
   const last = readings.length ? readings[readings.length - 1] : null;
   // Same rule as the database: set OG, else the highest Pill gravity in the first 12 hours
-  const ogWindowEnd = selected ? new Date(selected.started_at).getTime() + 12 * 3600 * 1000 : 0;
+  const ogWindowEnd = new Date(batch.started_at).getTime() + 12 * 3600 * 1000;
   const earlyMax = readings.reduce((m, r) => {
     const g = num(r.gravity);
     return g !== null && new Date(r.recorded_at).getTime() <= ogWindowEnd ? Math.max(m ?? g, g) : m;
   }, null);
-  const og = num(selected?.og) ?? earlyMax;
+  const og = num(batch.og) ?? earlyMax;
   const sg = num(last?.gravity);
   const abv = og && sg && og > sg ? (og - sg) * 131.25 : null;
   const atten = og && sg && og > 1 ? ((og - sg) / (og - 1)) * 100 : null;
-  const day = selected
-    ? Math.floor(
-        ((selected.ended_at ? new Date(selected.ended_at) : new Date()) - new Date(selected.started_at)) /
-          86400000
-      ) + 1
-    : null;
 
   // Expected FG from the yeast's attenuation range (midpoint)
-  const yMin = num(selected?.yeast_atten_min);
-  const yMax = num(selected?.yeast_atten_max) ?? yMin;
+  const yMin = num(batch.yeast_atten_min);
+  const yMax = num(batch.yeast_atten_max) ?? yMin;
   const yMid = yMin !== null ? (yMin + yMax) / 2 : null;
   const expectedFg = og && yMid ? 1 + (og - 1) * (1 - yMid / 100) : null;
-  const finished = !!selected?.ended_at;
 
-  const lastSeen = latest ? new Date(latest.recorded_at) : null;
-  const stale = lastSeen && (Date.now() - lastSeen.getTime()) / 60000 > STALE_MINUTES;
-
-  // Fermentation profile: where the temperature should be right now
-  const profile = Array.isArray(selected?.profile) && selected.profile.length ? selected.profile : null;
-  const stepIdx = profile ? Math.min(selected.step_index || 0, profile.length - 1) : 0;
-  const target = profile && !selected.ended_at ? Number(profile[stepIdx].temp) : null;
-  const tol = num(selected?.temp_tolerance) ?? 1;
+  const { profile, stepIdx, target, tol, off, offTarget, compareName } = tempStatus(batch, last, stale);
   const beerNow = num(last?.beer_temp);
   const probeNow = num(last?.probe_temp);
-  const compareTemp = beerNow ?? probeNow;
-  const compareName = beerNow !== null ? "Beer" : "Probe";
-  const off = target !== null && compareTemp !== null && !stale ? compareTemp - target : null;
-  const offTarget = off !== null && Math.abs(off) > tol;
   const tempHint = (v) => {
     if (target === null) return "";
     if (v === null) return `Target ${target.toFixed(1)} °C`;
@@ -168,101 +430,18 @@ export default function Dashboard() {
   };
   const tempTone = (v) => (target === null || v === null ? "" : Math.abs(v - target) <= tol ? "" : v > target ? "hot" : "cold");
 
-
-  // ---- No brew running: just the live data, no graphs or history ----
-  if (!active && !browsing) {
-    return (
-      <IdleView
-        newForm={
-          showNew && (
-            <BatchForm
-              initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
-              submitLabel="Start batch"
-              onCancel={() => setShowNew(false)}
-              onSubmit={async (fields) => {
-                const { fg: _ignored, ...rest } = fields;
-                const { data, error } = await supabase
-                  .from("batches")
-                  .insert({ ...rest, name: rest.name || "Untitled brew", started_at: new Date().toISOString() })
-                  .select()
-                  .single();
-                if (error) return setError(error.message);
-                setShowNew(false);
-                setSelectedId(data.id);
-                refresh();
-              }}
-            />
-          )
-        }
-        latest={latest}
-        stale={stale}
-        lastSeen={lastSeen}
-        error={error}
-        hasHistory={batches.length > 0}
-        onStart={() => setShowNew(true)}
-        onBrowse={() => setBrowsing(true)}
-      />
-    );
-  }
-
-
   return (
-    <div className="app">
-      <header className="top">
-        <div className="top-row">
-          <h1 className="brand">Brewputer</h1>
-          <span className="top-links">
-            {!active && (
-              <button
-                className="link"
-                onClick={() => {
-                  setBrowsing(false);
-                  setShowNew(false);
-                  setSelectedId(null);
-                  window.scrollTo({ top: 0 });
-                }}
-              >
-                Live view
-              </button>
-            )}
-            <button className="link" onClick={() => supabase.auth.signOut()}>
-              Sign out
-            </button>
-          </span>
-        </div>
-        <div className="beer">
-          <span className="beer-name">{selected?.name || "No batch yet"}</span>
-          {selected && (
-            <span className="beer-meta">
-              Day {day}
-              {selected.ended_at ? " · finished" : ""}
-            </span>
-          )}
-        </div>
-      </header>
-
-      {error && <p className="error banner">{error}</p>}
-
-      {selected?.yeast_name && (
+    <>
+      {batch.yeast_name && (
         <p className="yeast-line small">
-          {selected.yeast_name}
+          {batch.yeast_name}
           {yMin !== null && <span className="muted"> · {rangeText(yMin, yMax, "% attenuation")}</span>}
         </p>
       )}
 
       {!finished && (
         <>
-          <p className={`status ${stale ? "status-warn" : ""}`} role="status">
-            {lastSeen ? (
-              <>
-                {stale && <span aria-hidden="true">⚠ </span>}
-                {stale ? "No data from the CYD for " : "Last reading "}
-                {ago(lastSeen).replace(" ago", stale ? "" : " ago")}
-              </>
-            ) : (
-              "No readings yet"
-            )}
-          </p>
+          <StatusLine lastSeen={lastSeen} stale={stale} />
 
           {offTarget && (
             <p className={`alert ${off > 0 ? "alert-hot" : "alert-cold"}`} role="alert">
@@ -276,7 +455,7 @@ export default function Dashboard() {
             <Tile label="ABV" value={fmt(abv, 1)} unit="%" />
             <Tile label="Beer" value={fmt(beerNow, 1)} unit="°C" hint={tempHint(beerNow)} tone={tempTone(beerNow)} />
             <Tile label="Probe" value={fmt(probeNow, 1)} unit="°C" hint={tempHint(probeNow)} tone={tempTone(probeNow)} />
-            <Tile label="OG" value={fmt(og, 3)} hint={selected?.og ? "" : og ? "highest in first 12 h" : ""} />
+            <Tile label="OG" value={fmt(og, 3)} hint={batch.og ? "" : og ? "highest in first 12 h" : ""} />
             <Tile
               label="Attenuation"
               value={fmt(atten, 0)}
@@ -287,9 +466,7 @@ export default function Dashboard() {
         </>
       )}
 
-      <KeezerCard activeBatch={active} />
-
-      {finished && selected && <Report batch={selected} refreshKey={refreshKey} />}
+      {finished && <Report batch={batch} refreshKey={refreshKey} />}
 
       <section className="card">
         <h2>Gravity</h2>
@@ -310,7 +487,7 @@ export default function Dashboard() {
 
       {profile && (
         <ProfileCard
-          batch={selected}
+          batch={batch}
           profile={profile}
           stepIdx={stepIdx}
           og={og}
@@ -321,155 +498,124 @@ export default function Dashboard() {
             const { error } = await supabase
               .from("batches")
               .update({ step_index: stepIdx + 1, step_started_at: new Date().toISOString() })
-              .eq("id", selected.id);
-            if (error) return setError(error.message);
-            refresh();
+              .eq("id", batch.id);
+            if (error) return onError(error.message);
+            onChanged();
           }}
         />
       )}
 
-      {!finished && selected && <Report batch={selected} refreshKey={refreshKey} />}
+      {!finished && <Report batch={batch} refreshKey={refreshKey} />}
 
-      {selected && <Notes batch={selected} refreshKey={refreshKey} />}
+      <Notes batch={batch} refreshKey={refreshKey} />
 
       <section className="card">
         <h2>Batch</h2>
-        {selected && !editing && !ending && (
+        {!editing && !ending && !showNew && (
           <div className="batch-actions">
             <button className="secondary" onClick={() => setEditing(true)}>
               Edit batch
             </button>
-            {!selected.ended_at && (
+            {!finished && (
               <button className="secondary" onClick={() => setEnding(true)}>
                 End batch
               </button>
             )}
           </div>
         )}
-        {ending && selected && (
+        {ending && (
           <EndBatchForm
-            batch={selected}
+            batch={batch}
             suggestedFg={sg}
             onCancel={() => setEnding(false)}
             onSubmit={async ({ fg, note }) => {
               const { error } = await supabase
                 .from("batches")
                 .update({ ended_at: new Date().toISOString(), ...(fg !== null ? { fg } : {}) })
-                .eq("id", selected.id);
-              if (error) return setError(error.message);
+                .eq("id", batch.id);
+              if (error) return onError(error.message);
               if (note) {
-                const { error: e2 } = await supabase
-                  .from("batch_notes")
-                  .insert({ batch_id: selected.id, kind: "end", body: note });
-                if (e2) setError(e2.message);
+                const { error: e2 } = await supabase.from("batch_notes").insert({ batch_id: batch.id, kind: "end", body: note });
+                if (e2) onError(e2.message);
               }
               setEnding(false);
-              refresh();
+              onChanged();
             }}
           />
         )}
-        {editing && selected && (
+        {editing && (
           <BatchForm
-            initial={selected}
+            initial={batch}
             submitLabel="Save"
             onCancel={() => setEditing(false)}
             onSubmit={async (fields) => {
-              const { error } = await supabase.from("batches").update(fields).eq("id", selected.id);
-              if (error) return setError(error.message);
+              const { error } = await supabase.from("batches").update(fields).eq("id", batch.id);
+              if (error) return onError(error.message);
               setEditing(false);
-              refresh();
+              onChanged();
             }}
           />
         )}
 
-        {!showNew ? (
-          <button className="primary" onClick={() => setShowNew(true)}>
-            Start new batch
-          </button>
-        ) : (
-          <>
-            {active && (
-              <p className="muted small">Starting a new batch will finish “{active.name}”.</p>
-            )}
-            <BatchForm
-              initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
-              submitLabel="Start batch"
-              onCancel={() => setShowNew(false)}
-              onSubmit={async (fields) => {
-                const now = new Date().toISOString();
-                if (active) {
-                  const { error } = await supabase.from("batches").update({ ended_at: now }).eq("id", active.id);
-                  if (error) return setError(error.message);
-                }
-                const { fg: _ignored, ...rest } = fields;
-                const { data, error } = await supabase
-                  .from("batches")
-                  .insert({ ...rest, name: rest.name || "Untitled brew", started_at: now })
-                  .select()
-                  .single();
-                if (error) return setError(error.message);
-                setShowNew(false);
-                setBrowsing(false);
-                setSelectedId(data.id);
-                refresh();
-              }}
-            />
-          </>
-        )}
+        {onStartBatch &&
+          !editing &&
+          !ending &&
+          (!showNew ? (
+            <button className="primary" onClick={() => setShowNew(true)}>
+              Start new batch
+            </button>
+          ) : (
+            <>
+              <p className="muted small">Starting a new batch will finish “{batch.name}”.</p>
+              <BatchForm
+                initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
+                submitLabel="Start batch"
+                onCancel={() => setShowNew(false)}
+                onSubmit={async (fields) => {
+                  await onStartBatch(fields);
+                  setShowNew(false);
+                }}
+              />
+            </>
+          ))}
       </section>
-
-      {batches.length > 1 && (
-        <section className="card">
-          <h2>All batches</h2>
-          <ul className="batch-list">
-            {batches.map((b) => (
-              <li key={b.id}>
-                <button
-                  className={`batch-item ${selected?.id === b.id ? "current" : ""}`}
-                  onClick={() => {
-                    setSelectedId(b.id);
-                    setEditing(false);
-                    setEnding(false);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                >
-                  <span>
-                    {b.name}
-                    {b.summary?.abv != null && (
-                      <span className="muted small batch-sub">
-                        {Number(b.summary.abv).toFixed(1)}% · FG {Number(b.summary.fg).toFixed(3)}
-                        {b.summary.attenuation != null && ` · ${Math.round(b.summary.attenuation)}% att.`}
-                      </span>
-                    )}
-                  </span>
-                  <span className="muted small">
-                    {dateFmt.format(new Date(b.started_at))}
-                    {b.ended_at ? "" : " · running"}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <details className="card">
         <summary>All readings ({readings.length})</summary>
         <ReadingsTable readings={readings} />
       </details>
 
-      {latest && (
+      {!finished && latest && (
         <p className="footer muted small">
-          Pill angle {fmt(num(latest.pill_angle), 1)}° · Pill battery {fmt(num(latest.pill_battery), 0)}% · Pill signal {fmt(num(latest.pill_rssi), 0)} dBm ·
-          Wi-Fi {fmt(num(latest.wifi_rssi), 0)} dBm · Free memory{" "}
+          Pill angle {fmt(num(latest.pill_angle), 1)}° · Pill battery {fmt(num(latest.pill_battery), 0)}% · Pill signal{" "}
+          {fmt(num(latest.pill_rssi), 0)} dBm · Wi-Fi {fmt(num(latest.wifi_rssi), 0)} dBm · Free memory{" "}
           {latest.free_heap ? Math.round(latest.free_heap / 1024) + "KB" : "--"}
         </p>
       )}
-    </div>
+    </>
   );
 }
 
-export function IdleView({ newForm, latest, stale, lastSeen, error, hasHistory, onStart, onBrowse }) {
+function StatusLine({ lastSeen, stale }) {
+  return (
+    <p className={`status ${stale ? "status-warn" : ""}`} role="status">
+      {lastSeen ? (
+        <>
+          {stale && <span aria-hidden="true">⚠ </span>}
+          {stale ? "No data from the CYD for " : "Last reading "}
+          {ago(lastSeen).replace(" ago", stale ? "" : " ago")}
+        </>
+      ) : (
+        "No readings yet"
+      )}
+    </p>
+  );
+}
+
+// ---------- Fermenter tab with nothing brewing: just the live data ----------
+
+function IdleFermenter({ latest, stale, lastSeen, onStartBatch }) {
+  const [showNew, setShowNew] = useState(false);
   const r = latest || {};
   const sg = num(r.gravity);
   const angle = num(r.pill_angle);
@@ -477,36 +623,11 @@ export function IdleView({ newForm, latest, stale, lastSeen, error, hasHistory, 
   const pillAge = pillAt ? (Date.now() - pillAt.getTime()) / 60000 : null;
   // Only say "heard X ago" once it's older than a normal report gap
   const pillHint = pillAt && pillAge > 20 ? `Pill heard ${ago(pillAt)}` : "";
-  const sgHint =
-    sg === null && angle !== null ? (angle < 20 ? "Pill not floating?" : "Out of range") : pillHint;
+  const sgHint = sg === null && angle !== null ? (angle < 20 ? "Pill not floating?" : "Out of range") : pillHint;
 
   return (
-    <div className="app">
-      <header className="top">
-        <div className="top-row">
-          <h1 className="brand">Brewputer</h1>
-          <button className="link" onClick={() => supabase.auth.signOut()}>
-            Sign out
-          </button>
-        </div>
-        <div className="beer">
-          <span className="beer-name">No current brew</span>
-        </div>
-      </header>
-
-      {error && <p className="error banner">{error}</p>}
-
-      <p className={`status ${stale ? "status-warn" : ""}`} role="status">
-        {lastSeen ? (
-          <>
-            {stale && <span aria-hidden="true">⚠ </span>}
-            {stale ? "No data from the CYD for " : "Last reading "}
-            {ago(lastSeen).replace(" ago", stale ? "" : " ago")}
-          </>
-        ) : (
-          "No readings yet"
-        )}
-      </p>
+    <>
+      <StatusLine lastSeen={lastSeen} stale={stale} />
 
       <section className="tiles" aria-label="Current readings">
         <Tile label="Probe" value={fmt(num(r.probe_temp), 1)} unit="°C" />
@@ -517,28 +638,30 @@ export function IdleView({ newForm, latest, stale, lastSeen, error, hasHistory, 
         <Tile label="Pill signal" value={fmt(num(r.pill_rssi), 0)} unit="dBm" />
       </section>
 
-      <KeezerCard activeBatch={null} />
-
       <section className="card idle-actions">
-        {newForm || (
-          <button className="primary" onClick={onStart}>
+        {showNew ? (
+          <BatchForm
+            initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
+            submitLabel="Start batch"
+            onCancel={() => setShowNew(false)}
+            onSubmit={async (fields) => {
+              await onStartBatch(fields);
+              setShowNew(false);
+            }}
+          />
+        ) : (
+          <button className="primary" onClick={() => setShowNew(true)}>
             Start new batch
-          </button>
-        )}
-        {!newForm && hasHistory && (
-          <button className="link" onClick={onBrowse}>
-            Past batches
           </button>
         )}
       </section>
 
       {latest && (
         <p className="footer muted small">
-          Wi-Fi {fmt(num(r.wifi_rssi), 0)} dBm · Free memory{" "}
-          {r.free_heap ? Math.round(r.free_heap / 1024) + "KB" : "--"}
+          Wi-Fi {fmt(num(r.wifi_rssi), 0)} dBm · Free memory {r.free_heap ? Math.round(r.free_heap / 1024) + "KB" : "--"}
         </p>
       )}
-    </div>
+    </>
   );
 }
 
