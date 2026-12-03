@@ -1463,3 +1463,20 @@ span.star {
   font-size: inherit;
   font-weight: 600;
 }
+
+/* Small key above two-series charts */
+.chart-key {
+  display: flex;
+  gap: 14px;
+  margin: 2px 0 4px;
+  color: var(--ink);
+}
+
+.key-line {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  vertical-align: 3px;
+  margin-right: 2px;
+}

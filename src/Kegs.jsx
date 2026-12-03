@@ -107,7 +107,7 @@ export default function KeezerView({ activeBatch, kegs, batches = [] }) {
       sensors.map((s) =>
         supabase
           .from("keg_readings")
-          .select("recorded_at,pitch,roll")
+          .select("recorded_at,pitch,roll,sensor_temp")
           .eq("device", s.device)
           .gte("recorded_at", s.racked_at && s.racked_at > since ? s.racked_at : since)
           .order("recorded_at", { ascending: true })
@@ -176,7 +176,7 @@ function KegSlot({ s, readings, activeBatch, styleHex, onChange }) {
     () =>
       readings.map((r) => {
         const tilt = tiltOf(r, s);
-        return { t: new Date(r.recorded_at).getTime(), tilt, litres: racked ? litresAt(s, tilt) : null };
+        return { t: new Date(r.recorded_at).getTime(), tilt, litres: racked ? litresAt(s, tilt) : null, temp: num(r.sensor_temp) };
       }),
     [readings, s, racked]
   );
@@ -725,21 +725,34 @@ const tickShort = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2
 const tickLong = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 const tipFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
+/** Keg level (or raw angle before a keg is racked) with the sensor's own temperature on a second axis */
 function LevelChart({ points, litres, capacity }) {
   const key = litres ? "litres" : "tilt";
   const pts = points.filter((p) => p[key] !== null);
   if (pts.length < 2) return null;
+  const hasTemp = pts.some((p) => p.temp !== null);
   const span = pts[pts.length - 1].t - pts[0].t;
   const tick = span > 36 * 3600 * 1000 ? (t) => tickLong.format(t) : (t) => tickShort.format(t);
   const show = (v) => (litres ? `${v.toFixed(1)} L` : `${v.toFixed(3)}°`);
   const axis = { stroke: COLORS.axis, tick: { fill: COLORS.axis, fontSize: 12 }, tickLine: false, axisLine: { stroke: COLORS.grid } };
   return (
-    <div className="chart" role="img" aria-label={litres ? "Keg level over time" : "Sensor angle over time"}>
-      <ResponsiveContainer width="100%" height={130}>
-        <LineChart data={pts} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+    <div className="chart" role="img" aria-label={`${litres ? "Keg level" : "Sensor angle"}${hasTemp ? " and sensor temperature" : ""} over time`}>
+      {hasTemp && (
+        <div className="chart-key small" aria-hidden="true">
+          <span>
+            <span className="key-line" style={{ background: COLORS.gravity }} /> {litres ? "Litres" : "Angle"}
+          </span>
+          <span>
+            <span className="key-line" style={{ background: COLORS.probe }} /> Sensor °C
+          </span>
+        </div>
+      )}
+      <ResponsiveContainer width="100%" height={hasTemp ? 170 : 130}>
+        <LineChart data={pts} margin={{ top: 8, right: hasTemp ? 0 : 12, bottom: 0, left: 0 }}>
           <CartesianGrid stroke={COLORS.grid} vertical={false} />
           <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={tick} minTickGap={40} {...axis} />
           <YAxis
+            yAxisId="level"
             domain={litres ? [0, Math.ceil(capacity / 5) * 5] : ["auto", "auto"]}
             ticks={litres ? Array.from({ length: Math.ceil(capacity / 5) + 1 }, (_, i) => i * 5) : undefined}
             tickFormatter={(v) => (litres ? `${v}` : v.toFixed(3))}
@@ -747,18 +760,46 @@ function LevelChart({ points, litres, capacity }) {
             width={44}
             {...axis}
           />
+          {hasTemp && (
+            <YAxis
+              yAxisId="temp"
+              orientation="right"
+              domain={[(min) => Math.floor(min - 0.5), (max) => Math.ceil(max + 0.5)]}
+              tickFormatter={(v) => `${v}°`}
+              allowDecimals={false}
+              width={36}
+              {...axis}
+              tick={{ fill: COLORS.probe, fontSize: 12 }}
+            />
+          )}
           <Tooltip
             cursor={{ stroke: COLORS.axis, strokeWidth: 1, strokeDasharray: "3 3" }}
-            content={({ active, payload, label }) =>
-              active && payload?.length ? (
+            content={({ active, payload, label }) => {
+              if (!active || !payload?.length) return null;
+              const p = payload[0].payload;
+              return (
                 <div className="tip">
                   <div className="tip-time">{tipFmt.format(label)}</div>
-                  <strong>{show(payload[0].value)}</strong>
+                  <div className="tip-row">
+                    <span className="tip-swatch" style={{ background: COLORS.gravity }} />
+                    <span>{litres ? "Level" : "Angle"}</span>
+                    <strong>{show(p[key])}</strong>
+                  </div>
+                  {p.temp !== null && (
+                    <div className="tip-row">
+                      <span className="tip-swatch" style={{ background: COLORS.probe }} />
+                      <span>Sensor</span>
+                      <strong>{p.temp.toFixed(1)} °C</strong>
+                    </div>
+                  )}
                 </div>
-              ) : null
-            }
+              );
+            }}
           />
-          <Line type={litres ? "stepAfter" : "linear"} dataKey={key} stroke={COLORS.gravity} strokeWidth={2} dot={false} isAnimationActive={false} />
+          {hasTemp && (
+            <Line yAxisId="temp" type="monotone" dataKey="temp" stroke={COLORS.probe} strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} />
+          )}
+          <Line yAxisId="level" type={litres ? "stepAfter" : "linear"} dataKey={key} stroke={COLORS.gravity} strokeWidth={2} dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
