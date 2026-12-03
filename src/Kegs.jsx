@@ -499,7 +499,7 @@ function SensorDetails({ s, onClose, onError, onDone }) {
         <select value={s.axis} disabled={busy} onChange={(e) => setAxis(e.target.value)}>
           <option value="pitch">Pitch</option>
           <option value="roll">Roll</option>
-          <option value="combined">Combined (pitch and roll along the tip direction)</option>
+          <option value="combined">Combined (pitch + roll)</option>
         </select>
       </label>
       {s.keg_id && <p className="muted">Changing the angle clears nothing, but set the level again afterwards.</p>}

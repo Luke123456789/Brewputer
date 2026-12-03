@@ -631,10 +631,11 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
         <input
           value={og}
           inputMode="decimal"
-          placeholder="e.g. 1.052 (blank = Pill's highest in first 12 h)"
+          placeholder="e.g. 1.052"
           onChange={(e) => setOg(e.target.value)}
           aria-invalid={!ogValid}
         />
+        <span className="field-hint">Leave blank to use the Pill's highest reading in the first 12 h</span>
       </label>
       {!ogValid && <p className="error small">OG should be between 1.000 and 1.200</p>}
       {initial.ended_at && (
@@ -643,10 +644,11 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
           <input
             value={fg}
             inputMode="decimal"
-            placeholder="blank = lowest 2-hour average from the Pill"
+            placeholder="e.g. 1.010"
             onChange={(e) => setFg(e.target.value)}
             aria-invalid={!fgValid}
           />
+          <span className="field-hint">Leave blank to use the Pill's lowest 2-hour average</span>
         </label>
       )}
       {!fgValid && <p className="error small">FG should be between 0.980 and 1.150</p>}
@@ -831,10 +833,11 @@ function EndBatchForm({ batch, suggestedFg, onSubmit, onCancel }) {
         <input
           value={fg}
           inputMode="decimal"
-          placeholder={suggestedFg ? `Pill now ${suggestedFg.toFixed(3)}; blank = lowest 2-hour average` : "blank = lowest 2-hour average"}
+          placeholder={suggestedFg ? `Pill now ${suggestedFg.toFixed(3)}` : "e.g. 1.010"}
           onChange={(e) => setFg(e.target.value)}
           aria-invalid={!fgValid}
         />
+        <span className="field-hint">Leave blank to use the Pill's lowest 2-hour average</span>
       </label>
       {!fgValid && <p className="error small">FG should be between 0.980 and 1.150</p>}
       <label>

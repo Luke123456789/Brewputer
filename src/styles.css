@@ -261,6 +261,7 @@ button:disabled {
 
 label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long input or select can't push the form wider than the phone */
   gap: 4px;
   font-size: 14px;
   color: var(--label);
@@ -715,7 +716,13 @@ label.inline input {
   gap: 8px;
 }
 
+.notes {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .note {
+  min-width: 0;
+  overflow-wrap: anywhere; /* a pasted URL mustn't widen the page */
   background: var(--paper);
   border: 1px solid var(--rule);
   border-radius: 8px;
@@ -960,4 +967,53 @@ label.check input {
 
 .keg-warning .batch-actions {
   margin-bottom: 0;
+}
+
+/* ---------- Phone fixes ---------- */
+
+/* Landscape on notched phones: keep content out from under the notch; the black header still runs edge to edge */
+.app {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.top {
+  margin-left: calc(-1 * env(safe-area-inset-left));
+  margin-right: calc(-1 * env(safe-area-inset-right));
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+
+/* Keg forms and the Sensor panel: a long <select> option was widening the page */
+.keg-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+select {
+  max-width: 100%;
+}
+
+/* Text links (Sign out, Sensor, Delete, Remove, Change…) were ~17px tall: grow the tap area, not the look */
+.link {
+  padding: 10px 4px;
+  margin: -10px -4px;
+}
+
+details.card summary {
+  padding: 8px 0;
+  margin: -8px 0;
+}
+
+/* Hint under a field, in place of placeholders too long for a phone */
+.field-hint {
+  font-size: 13px;
+  color: var(--label);
+}
+
+/* Keep numbers and their units together */
+.yeast-results .small,
+.report-grid .rstat-value,
+.card table td:not(:first-child),
+.card table th {
+  white-space: nowrap;
 }
