@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { supabase } from "./supabase.js";
 import { COLORS } from "./Charts.jsx";
+import { COLOURS, guessColour, kegColours } from "./beerColour.js";
 
 // Keg levels from the tilt plates. Each sensor (keezer slot) has at most one keg racked on it.
 // Litres = level when last zeroed + (angle now - angle at zero) / degrees per litre.
@@ -98,7 +99,7 @@ export default function KeezerCard({ activeBatch }) {
 const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function KegSlot({ s, readings, activeBatch, onChange }) {
-  const [mode, setMode] = useState(null); // null | rack | level | sensor
+  const [mode, setMode] = useState(null); // null | rack | level | sensor | colour
   const [levelPreset, setLevelPreset] = useState(null);
   const [err, setErr] = useState("");
   const readingAt = s.reading_at ? new Date(s.reading_at) : null;
@@ -208,7 +209,15 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
 
       {racked && !settling && (
         <div className="keg-body">
-          <PintGlass pct={pct === null ? null : steps * 5} stale={stale} />
+          <button
+            type="button"
+            className="pint-btn"
+            onClick={() => setMode(mode === "colour" ? null : "colour")}
+            aria-label="Change beer colour"
+            aria-expanded={mode === "colour"}
+          >
+            <PintGlass pct={pct === null ? null : steps * 5} stale={stale} colours={kegColours(s.colour, s.name)} />
+          </button>
           <div>
             <div className="keg-level">
               <span className="keg-litres">{fmt(litres, 1)}</span>
@@ -253,6 +262,14 @@ function KegSlot({ s, readings, activeBatch, onChange }) {
             setMode(null);
             setLevelPreset(null);
           }}
+          onError={setErr}
+          onDone={done}
+        />
+      )}
+      {mode === "colour" && (
+        <ColourEdit
+          s={s}
+          onCancel={() => setMode(null)}
           onError={setErr}
           onDone={done}
         />
@@ -309,7 +326,8 @@ function pintsText(litres) {
   return n < 1 ? (litres > 0.05 ? "Less than a pint" : "Empty") : `About ${n} pint${n === 1 ? "" : "s"}`;
 }
 
-function PintGlass({ pct, stale }) {
+function PintGlass({ pct, stale, colours }) {
+  const c = colours || kegColours(null, "");
   const p = pct === null ? 0 : Math.max(0, Math.min(100, pct));
   const y = beerLine(p);
   const head = p > 0 ? Math.min(6, 2 + p / 20) : 0;
@@ -332,9 +350,9 @@ function PintGlass({ pct, stale }) {
           <path d={GLASS} />
         </clipPath>
         <linearGradient id={`beer-${id}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#B8701A" />
-          <stop offset="0.45" stopColor="#E3A63E" />
-          <stop offset="1" stopColor="#B06614" />
+          <stop offset="0" stopColor={c.edge} />
+          <stop offset="0.45" stopColor={c.shine} />
+          <stop offset="1" stopColor={c.edge} />
         </linearGradient>
       </defs>
       <g clipPath={`url(#in-${id})`}>
@@ -343,9 +361,9 @@ function PintGlass({ pct, stale }) {
           <>
             <rect x="0" y={y} width="64" height={BEER_BOTTOM - y} fill={`url(#beer-${id})`} />
             {/* Head: bright, with a bubbly top and a shadow where it meets the beer */}
-            <rect x="0" y={y - head} width="64" height={head + 0.5} fill="#FFFDF5" />
+            <rect x="0" y={y - head} width="64" height={head + 0.5} fill={c.head} />
             {[4, 12, 20, 28, 36, 44, 52, 60].map((cx, i) => (
-              <circle key={cx} cx={cx} cy={y - head} r={i % 2 ? 3.2 : 4} fill="#FFFDF5" />
+              <circle key={cx} cx={cx} cy={y - head} r={i % 2 ? 3.2 : 4} fill={c.head} />
             ))}
             <rect x="0" y={y} width="64" height="1.6" fill="rgba(120,62,8,0.45)" />
             {bubbles.map(([x, at, r], i) =>
@@ -360,6 +378,62 @@ function PintGlass({ pct, stale }) {
       </g>
       <path d={GLASS} fill="none" stroke="var(--ink)" strokeWidth="2.5" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** Swatches: "From the name" (stored as null) plus the presets. */
+function ColourPicker({ name, value, onChange }) {
+  const guessed = COLOURS.find((c) => c.id === guessColour(name));
+  const swatch = (c, selected, label, onClick) => (
+    <button
+      type="button"
+      key={label}
+      role="radio"
+      aria-checked={selected}
+      className={`swatch ${selected ? "swatch-on" : ""}`}
+      onClick={onClick}
+      title={label}
+    >
+      <span className="swatch-dot" style={{ background: c.beer }} />
+      <span className="swatch-label">{label}</span>
+    </button>
+  );
+  return (
+    <div className="colour-picker">
+      <span className="field-label">Beer colour</span>
+      <div className="swatches" role="radiogroup" aria-label="Beer colour">
+        {swatch(guessed, value === null, `Auto (${guessed.label.toLowerCase()})`, () => onChange(null))}
+        {COLOURS.map((c) => swatch(c, value?.toLowerCase() === c.beer.toLowerCase(), c.label, () => onChange(c.beer)))}
+      </div>
+    </div>
+  );
+}
+
+function ColourEdit({ s, onCancel, onError, onDone }) {
+  const [colour, setColour] = useState(s.colour ?? null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="batch-form keg-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const { error } = await supabase.from("kegs").update({ colour }).eq("id", s.keg_id);
+        setBusy(false);
+        if (error) return onError(error.message);
+        onDone();
+      }}
+    >
+      <ColourPicker name={s.name} value={colour} onChange={setColour} />
+      <div className="batch-actions">
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? "Saving…" : "Save colour"}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -386,6 +460,7 @@ function RackForm({ slot, activeBatch, replacing, onCancel, onError, onDone }) {
   const [litres, setLitres] = useState("19");
   const [capacity, setCapacity] = useState("19");
   const [link, setLink] = useState(!!activeBatch);
+  const [colour, setColour] = useState(null); // null = from the name
   const [busy, setBusy] = useState(false);
   const l = Number(litres);
   const c = Number(capacity);
@@ -404,6 +479,7 @@ function RackForm({ slot, activeBatch, replacing, onCancel, onError, onDone }) {
           p_litres: l,
           p_capacity: c,
           p_batch_id: link && activeBatch ? activeBatch.id : null,
+          ...(colour ? { p_colour: colour } : {}),
         });
         setBusy(false);
         if (error) return onError(error.message);
@@ -431,6 +507,7 @@ function RackForm({ slot, activeBatch, replacing, onCancel, onError, onDone }) {
           <input value={capacity} inputMode="decimal" onChange={(e) => setCapacity(e.target.value)} />
         </label>
       </div>
+      <ColourPicker name={name} value={colour} onChange={setColour} />
       <p className="muted small">
         Put the keg on the plate and connect the lines; the zero is taken from the first reading 5 minutes or more
         after you save.
