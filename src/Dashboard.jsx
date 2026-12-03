@@ -4,6 +4,7 @@ import { AngleChart, GravityChart, TempChart } from "./Charts.jsx";
 import ProfileEditor from "./ProfileEditor.jsx";
 import Report from "./Report.jsx";
 import Notes from "./Notes.jsx";
+import KeezerCard from "./Kegs.jsx";
 import YeastPicker, { rangeText } from "./YeastPicker.jsx";
 import { describeStep, validateProfile } from "./profile.js";
 
@@ -286,6 +287,8 @@ export default function Dashboard() {
         </>
       )}
 
+      <KeezerCard activeBatch={active} />
+
       {finished && selected && <Report batch={selected} refreshKey={refreshKey} />}
 
       <section className="card">
@@ -513,6 +516,8 @@ export function IdleView({ newForm, latest, stale, lastSeen, error, hasHistory, 
         <Tile label="Pill battery" value={fmt(num(r.pill_battery), 0)} unit="%" />
         <Tile label="Pill signal" value={fmt(num(r.pill_rssi), 0)} unit="dBm" />
       </section>
+
+      <KeezerCard activeBatch={null} />
 
       <section className="card idle-actions">
         {newForm || (

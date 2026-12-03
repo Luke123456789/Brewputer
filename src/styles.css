@@ -838,3 +838,109 @@ label.inline input {
 .idle-actions .link {
   align-self: center;
 }
+
+/* Keezer: keg levels from the tilt plates */
+.keg + .keg {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.keg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.keg-name {
+  font-weight: 600;
+}
+
+.keg-stale {
+  color: var(--warn);
+}
+
+.keg-level {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.keg-litres {
+  font-size: 30px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.keg-pct {
+  margin-left: auto;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 20 segments of 5% */
+.keg-bar {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 2px;
+  margin: 6px 0 10px;
+}
+
+.keg-bar span {
+  height: 14px;
+  border-radius: 2px;
+  background: var(--rule);
+}
+
+.keg-bar span.on {
+  background: var(--ink);
+}
+
+.keg-actions {
+  align-items: center;
+  margin: 10px 0 0;
+}
+
+.keg-form {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+
+.keg-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+label.check input {
+  width: 20px;
+  height: 20px;
+}
+
+.keg-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.keg-dl dt {
+  color: var(--label);
+}
+
+.keg-dl dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
