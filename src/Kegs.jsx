@@ -172,14 +172,21 @@ function KegSlot({ s, readings, activeBatch, styleHex, onChange }) {
   const pct = litres !== null && capacity ? (litres / capacity) * 100 : null;
   const steps = pct === null ? 0 : Math.round(pct / 5); // 20 steps of 5%
 
-  const points = useMemo(
-    () =>
-      readings.map((r) => {
-        const tilt = tiltOf(r, s);
-        return { t: new Date(r.recorded_at).getTime(), tilt, litres: racked ? litresAt(s, tilt) : null, temp: num(r.sensor_temp) };
-      }),
-    [readings, s, racked]
-  );
+  const points = useMemo(() => {
+    // Between racking / setting the level and the baseline reading, the level is what the user said it was
+    const zeroAt = s.zero_at ? new Date(s.zero_at).getTime() : null;
+    const baseAt = s.baseline_at ? new Date(s.baseline_at).getTime() : null;
+    return readings.map((r) => {
+      const t = new Date(r.recorded_at).getTime();
+      const tilt = tiltOf(r, s);
+      let litres = null;
+      if (racked) {
+        const held = zeroAt !== null && t >= zeroAt && (baseAt === null || t < baseAt);
+        litres = held ? num(s.start_litres) : litresAt(s, tilt);
+      }
+      return { t, tilt, litres, temp: num(r.sensor_temp) };
+    });
+  }, [readings, s, racked]);
 
   const done = () => {
     setMode(null);
