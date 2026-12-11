@@ -14,6 +14,8 @@ export default function TestMode({ latest, onChanged }) {
   const [open, setOpen] = useState(false);
   const [sp, setSp] = useState("");
   const [hours, setHours] = useState(2);
+  const [tolSet, setTolSet] = useState(null); // saved tolerance (used in test AND live mode)
+  const [tol, setTol] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -21,6 +23,13 @@ export default function TestMode({ latest, onChanged }) {
     const { data, error } = await supabase.from("controller_override").select("*").eq("device", DEVICE).maybeSingle();
     if (error) return setErr(error.message);
     setOv(data && new Date(data.expires_at) > new Date() ? data : null);
+    const { data: st, error: e2 } = await supabase
+      .from("controller_settings")
+      .select("tolerance")
+      .eq("device", DEVICE)
+      .maybeSingle();
+    if (e2) return setErr(e2.message);
+    setTolSet(st ? Number(st.tolerance) : null);
   }, []);
 
   useEffect(() => {
@@ -36,17 +45,38 @@ export default function TestMode({ latest, onChanged }) {
 
   const spNum = sp.trim() === "" ? null : Number(sp.replace(",", "."));
   const spValid = spNum !== null && Number.isFinite(spNum) && spNum >= -5 && spNum <= 40;
+  const tolNum = tol.trim() === "" ? null : Number(tol.replace(",", "."));
+  const tolValid = tolNum === null || (Number.isFinite(tolNum) && tolNum >= 0.1 && tolNum <= 5);
+  const tolNow = tolSet ?? 0.5;
+  // Start needs a setpoint; while running, Update can change the setpoint, the tolerance, or both
+  const canSave = tolValid && (spValid || (active && sp.trim() === "" && tolNum !== null));
 
   const save = async () => {
     setBusy(true);
     setErr("");
-    const expires = new Date(Date.now() + hours * 3600 * 1000).toISOString();
-    const { error } = await supabase
-      .from("controller_override")
-      .upsert({ device: DEVICE, setpoint: spNum, expires_at: expires, updated_at: new Date().toISOString() });
+    const now = new Date().toISOString();
+    if (tolNum !== null) {
+      const { error } = await supabase
+        .from("controller_settings")
+        .upsert({ device: DEVICE, tolerance: tolNum, updated_at: now });
+      if (error) {
+        setBusy(false);
+        return setErr(error.message);
+      }
+    }
+    if (spValid) {
+      const expires = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+      const { error } = await supabase
+        .from("controller_override")
+        .upsert({ device: DEVICE, setpoint: spNum, expires_at: expires, updated_at: now });
+      if (error) {
+        setBusy(false);
+        return setErr(error.message);
+      }
+    }
     setBusy(false);
-    if (error) return setErr(error.message);
     setSp("");
+    setTol("");
     load();
     onChanged?.();
   };
@@ -81,13 +111,19 @@ export default function TestMode({ latest, onChanged }) {
       <h2>Test mode {active ? "· ON" : ""}</h2>
       {active ? (
         <p className="small">
-          Holding <strong>{Number(ov.setpoint).toFixed(1)} °C</strong> until {timeFmt.format(new Date(ov.expires_at))}, then
+          Holding <strong>{Number(ov.setpoint).toFixed(1)} °C ±{tolNow.toFixed(1)}</strong> until {timeFmt.format(new Date(ov.expires_at))}, then
           back to normal.{" "}
           {pickedUp ? "The CYD has it." : "The CYD picks it up at its next post (up to 5 min)."}
           {probe !== null && (
             <>
               {" "}
-              Probe {probe.toFixed(1)} °C ({probe > Number(ov.setpoint) ? "above → fridge should run" : probe < Number(ov.setpoint) ? "below → heat mat should run" : "on target"}).
+              Probe {probe.toFixed(1)} °C (
+              {probe > Number(ov.setpoint) + tolNow
+                ? "above the band → fridge should run"
+                : probe < Number(ov.setpoint) - tolNow
+                  ? "below the band → heat mat should run"
+                  : "inside the band"}
+              ).
             </>
           )}
         </p>
@@ -97,6 +133,10 @@ export default function TestMode({ latest, onChanged }) {
           pick.
         </p>
       )}
+      <p className="small muted">
+        Tolerance ±{tolNow.toFixed(1)} °C{tolSet === null ? " (default)" : ""}. The fridge comes on above target + tolerance, the
+        heat mat below target − tolerance. Whatever you set here is kept and used for live brewing too.
+      </p>
 
       <div className="test-row">
         <label>
@@ -107,6 +147,16 @@ export default function TestMode({ latest, onChanged }) {
             placeholder={active ? Number(ov.setpoint).toFixed(1) : "e.g. 18"}
             onChange={(e) => setSp(e.target.value)}
             aria-invalid={sp !== "" && !spValid}
+          />
+        </label>
+        <label>
+          Tolerance ± °C
+          <input
+            value={tol}
+            inputMode="decimal"
+            placeholder={tolNow.toFixed(1)}
+            onChange={(e) => setTol(e.target.value)}
+            aria-invalid={!tolValid}
           />
         </label>
         <label>
@@ -122,7 +172,7 @@ export default function TestMode({ latest, onChanged }) {
       </div>
 
       <div className="batch-actions">
-        <button className="primary" disabled={!spValid || busy} onClick={save}>
+        <button className="primary" disabled={!canSave || busy} onClick={save}>
           {active ? "Update" : "Start test mode"}
         </button>
         {active ? (

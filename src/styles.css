@@ -1490,7 +1490,7 @@ span.star {
 }
 .test-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr);
   gap: 10px;
   margin: 8px 0 12px;
 }
