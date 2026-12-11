@@ -113,7 +113,7 @@ export default function TestMode({ latest, onChanged }) {
         <p className="small">
           Holding <strong>{Number(ov.setpoint).toFixed(1)} °C ±{tolNow.toFixed(1)}</strong> until {timeFmt.format(new Date(ov.expires_at))}, then
           back to normal.{" "}
-          {pickedUp ? "The CYD has it." : "The CYD picks it up at its next post (up to 5 min)."}
+          {pickedUp ? "The CYD has it." : "The CYD picks it up at its next post."}
           {probe !== null && (
             <>
               {" "}

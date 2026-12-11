@@ -7,3 +7,10 @@ create table if not exists public.controller_override (
   expires_at timestamptz not null,
   updated_at timestamptz not null default now()
 );
+
+-- Tolerance setting (applied 2026-12-11): set from the Test mode panel, used in test AND live mode.
+create table if not exists public.controller_settings (
+  device text primary key default 'fermentation-controller',
+  tolerance numeric not null check (tolerance between 0.1 and 5),
+  updated_at timestamptz not null default now()
+);
