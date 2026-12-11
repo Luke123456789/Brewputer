@@ -9,6 +9,7 @@ import YeastPicker, { rangeText } from "./YeastPicker.jsx";
 import { StyleCard, StylePicker } from "./Tasting.jsx";
 import { styleById } from "./tasting.js";
 import { describeStep, validateProfile } from "./profile.js";
+import TestMode from "./TestMode.jsx";
 
 const STALE_MINUTES = 20; // the CYD posts every 5 min, so three missed posts = stale
 
@@ -235,6 +236,13 @@ export default function Dashboard() {
         <p className="centre muted">Loading…</p>
       );
     }
+    if (batchesLoaded)
+      body = (
+        <>
+          {body}
+          <TestMode latest={latest} onChanged={refresh} />
+        </>
+      );
   } else if (tab === "keezer") {
     title = "Keezer";
     meta = keezerSummary(kegs.sensors);

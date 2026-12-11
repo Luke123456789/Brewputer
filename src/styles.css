@@ -1480,3 +1480,17 @@ span.star {
   vertical-align: 3px;
   margin-right: 2px;
 }
+
+/* Test mode (manual setpoint) */
+.test-mode.test-on {
+  border: 2px solid var(--warn);
+}
+.test-mode.test-on h2 {
+  color: var(--warn);
+}
+.test-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 8px 0 12px;
+}
