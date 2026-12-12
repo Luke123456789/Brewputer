@@ -419,6 +419,20 @@ code {
   font-weight: 600;
 }
 
+/* Pill values that haven't updated: greyed number, "as of 10:39" in the warning colour */
+.tile-stale {
+  box-shadow: inset 4px 0 0 var(--warn);
+}
+
+.tile-stale .tile-value {
+  color: var(--label);
+}
+
+.tile-stale .tile-hint {
+  color: var(--warn);
+  font-weight: 600;
+}
+
 .progress {
   margin: 0 0 10px;
   font-weight: 600;

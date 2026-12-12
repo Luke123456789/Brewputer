@@ -12,6 +12,17 @@ import { describeStep, validateProfile } from "./profile.js";
 import TestMode from "./TestMode.jsx";
 
 const STALE_MINUTES = 20; // the CYD posts every 5 min, so three missed posts = stale
+// The Pill reports over Bluetooth every 30 min; the CYD keeps posting its last values in between,
+// so a fresh row can carry old Pill data. Over 45 min since pill_data_at = a missed report.
+const PILL_STALE_MINUTES = 45;
+
+/** When the Pill was last heard, and whether its values in this reading are out of date. */
+function pillStatus(reading, cydStale) {
+  const at = reading?.pill_data_at ? new Date(reading.pill_data_at) : null;
+  const age = at ? (Date.now() - at.getTime()) / 60000 : null;
+  // If the CYD itself has gone quiet, that's the louder warning; don't double up
+  return { pillAt: at, pillAge: age, pillStale: !cydStale && age !== null && age > PILL_STALE_MINUTES };
+}
 
 const num = (v) => (v === null || v === undefined ? null : Number(v));
 const fmt = (v, dp) => (v === null || v === undefined || Number.isNaN(v) ? "--" : v.toFixed(dp));
@@ -28,6 +39,9 @@ function ago(date) {
 const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const whenFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const clockFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+/** "10:39" today, "Fri 10:39" if older */
+const clock = (d) => (Date.now() - d.getTime() < 20 * 3600 * 1000 ? clockFmt : whenFmt).format(d);
 
 function until(date) {
   const mins = Math.round((date.getTime() - Date.now()) / 60000);
@@ -47,7 +61,8 @@ function tempStatus(batch, reading, stale) {
   const stepIdx = profile ? Math.min(batch.step_index || 0, profile.length - 1) : 0;
   const target = profile && !batch.ended_at ? Number(profile[stepIdx].temp) : null;
   const tol = num(batch?.temp_tolerance) ?? 1;
-  const beerNow = num(reading?.beer_temp);
+  // A stale Pill's beer temp is old news: judge on the probe instead
+  const beerNow = pillStatus(reading, stale).pillStale ? null : num(reading?.beer_temp);
   const probeNow = num(reading?.probe_temp);
   const compareTemp = beerNow ?? probeNow;
   const off = target !== null && compareTemp !== null && !stale ? compareTemp - target : null;
@@ -451,6 +466,8 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
   const expectedFg = og && yMid ? 1 + (og - 1) * (1 - yMid / 100) : null;
 
   const { profile, stepIdx, target, tol, off, offTarget, compareName } = tempStatus(batch, last, stale);
+  const { pillAt, pillStale } = pillStatus(last, stale);
+  const asOf = pillStale ? `as of ${clock(pillAt)}` : "";
   const style = styleById(batch.bjcp_style);
   const beerNow = num(last?.beer_temp);
   const probeNow = num(last?.probe_temp);
@@ -474,7 +491,15 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
 
       {!finished && (
         <>
-          <StatusLine lastSeen={lastSeen} stale={stale} quiet={muted} onMute={onMute} />
+          <StatusLine lastSeen={lastSeen} stale={stale} quiet={muted} onMute={onMute} pillAt={pillAt} />
+
+          {pillStale && (
+            <p className="status status-warn" role="alert">
+              <span aria-hidden="true">⚠ </span>
+              No new Pill data since {clock(pillAt)} ({ago(pillAt).replace(" ago", "")}). Gravity, ABV, attenuation and beer
+              temp are from then.
+            </p>
+          )}
 
           {offTarget && (
             <p className={`alert ${off > 0 ? "alert-hot" : "alert-cold"}`} role="alert">
@@ -484,16 +509,28 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
           )}
 
           <section className="tiles" aria-label="Current readings">
-            <Tile label="Gravity" value={fmt(sg, 3)} hint={expectedFg ? `Expected FG ~${expectedFg.toFixed(3)}` : ""} />
-            <Tile label="ABV" value={fmt(abv, 1)} unit="%" />
-            <Tile label="Beer" value={fmt(beerNow, 1)} unit="°C" hint={tempHint(beerNow)} tone={tempTone(beerNow)} />
+            <Tile
+              label="Gravity"
+              value={fmt(sg, 3)}
+              hint={asOf || (expectedFg ? `Expected FG ~${expectedFg.toFixed(3)}` : "")}
+              tone={pillStale ? "stale" : ""}
+            />
+            <Tile label="ABV" value={fmt(abv, 1)} unit="%" hint={asOf} tone={pillStale ? "stale" : ""} />
+            <Tile
+              label="Beer"
+              value={fmt(beerNow, 1)}
+              unit="°C"
+              hint={asOf || tempHint(beerNow)}
+              tone={pillStale ? "stale" : tempTone(beerNow)}
+            />
             <Tile label="Probe" value={fmt(probeNow, 1)} unit="°C" hint={tempHint(probeNow)} tone={tempTone(probeNow)} />
             <Tile label="OG" value={fmt(og, 3)} hint={batch.og ? "" : og ? "highest in first 12 h" : ""} />
             <Tile
               label="Attenuation"
               value={fmt(atten, 0)}
               unit="%"
-              hint={yMin !== null ? `Yeast ${rangeText(yMin, yMax, "%")}` : ""}
+              hint={asOf || (yMin !== null ? `Yeast ${rangeText(yMin, yMax, "%")}` : "")}
+              tone={pillStale ? "stale" : ""}
             />
           </section>
         </>
@@ -632,15 +669,16 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
 }
 
 /** Last CYD reading. quiet = shown grey (muted, or nothing brewing); onMute offers "Mute until it's back". */
-function StatusLine({ lastSeen, stale, quiet, onMute }) {
+function StatusLine({ lastSeen, stale, quiet, onMute, pillAt }) {
   const warn = stale && !quiet;
   return (
     <p className={`status ${warn ? "status-warn" : ""}`} role="status">
       {lastSeen ? (
         <>
           {warn && <span aria-hidden="true">⚠ </span>}
-          {stale ? "No data from the CYD for " : "Last reading "}
+          {stale ? "No data from the CYD for " : "CYD "}
           {ago(lastSeen).replace(" ago", stale ? "" : " ago")}
+          {pillAt && ` · Pill ${ago(pillAt)}`}
           {stale && quiet && onMute && " · muted until it's back"}
           {warn && onMute && (
             <>
@@ -665,15 +703,14 @@ function IdleFermenter({ latest, stale, lastSeen, onStartBatch }) {
   const r = latest || {};
   const sg = num(r.gravity);
   const angle = num(r.pill_angle);
-  const pillAt = r.pill_data_at ? new Date(r.pill_data_at) : null;
-  const pillAge = pillAt ? (Date.now() - pillAt.getTime()) / 60000 : null;
-  // Only say "heard X ago" once it's older than a normal report gap
-  const pillHint = pillAt && pillAge > 20 ? `Pill heard ${ago(pillAt)}` : "";
+  const { pillAt, pillStale } = pillStatus(r, stale);
+  // Only flag the time once it's older than a normal report gap
+  const pillHint = pillStale ? `as of ${clock(pillAt)}` : "";
   const sgHint = sg === null && angle !== null ? (angle < 20 ? "Pill not floating?" : "Out of range") : pillHint;
 
   return (
     <>
-      <StatusLine lastSeen={lastSeen} stale={stale} quiet />
+      <StatusLine lastSeen={lastSeen} stale={stale} quiet pillAt={pillAt} />
 
       <section className="tiles" aria-label="Current readings">
         <Tile label="Probe" value={fmt(num(r.probe_temp), 1)} unit="°C" />
