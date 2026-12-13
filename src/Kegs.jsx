@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { supabase } from "./supabase.js";
+import { fetchAll, supabase } from "./supabase.js";
 import { COLORS } from "./Charts.jsx";
 import { COLOURS, guessColour, kegColours } from "./beerColour.js";
 import { styleById, styleColour } from "./tasting.js";
@@ -105,13 +105,15 @@ export default function KeezerView({ activeBatch, kegs, batches = [] }) {
     const since = new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString();
     Promise.all(
       sensors.map((s) =>
-        supabase
-          .from("keg_readings")
-          .select("recorded_at,pitch,roll,sensor_temp")
-          .eq("device", s.device)
-          .gte("recorded_at", s.racked_at && s.racked_at > since ? s.racked_at : since)
-          .order("recorded_at", { ascending: true })
-          .limit(5000)
+        fetchAll(() =>
+          supabase
+            .from("keg_readings")
+            .select("recorded_at,pitch,roll,sensor_temp")
+            .eq("device", s.device)
+            .gte("recorded_at", s.racked_at && s.racked_at > since ? s.racked_at : since)
+            .order("recorded_at", { ascending: true })
+            .order("id", { ascending: true })
+        )
       )
     ).then((results) => {
       if (!live) return;

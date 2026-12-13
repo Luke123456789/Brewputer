@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase } from "./supabase.js";
+import { fetchAll, supabase } from "./supabase.js";
 import { AngleChart, GravityChart, TempChart } from "./Charts.jsx";
 import ProfileEditor from "./ProfileEditor.jsx";
 import Report from "./Report.jsx";
@@ -418,13 +418,14 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
 
   useEffect(() => {
     let live = true;
-    supabase
-      .from("readings")
-      .select("*")
-      .eq("batch_id", batch.id)
-      .order("recorded_at", { ascending: true })
-      .limit(5000)
-      .then(({ data, error }) => {
+    fetchAll(() =>
+      supabase
+        .from("readings")
+        .select("*")
+        .eq("batch_id", batch.id)
+        .order("recorded_at", { ascending: true })
+        .order("id", { ascending: true })
+    ).then(({ data, error }) => {
         if (!live) return;
         if (error) onError(error.message);
         else setReadings(data || []);
