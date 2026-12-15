@@ -3,6 +3,8 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -17,6 +19,9 @@ export const COLORS = {
   probe: "#1A6E9A",
   target: "#111111", // dashed, so it's told apart by line style as well as colour
   grid: "#CDBFA3",
+  on: "#6B7F4F",
+  hot: "#9B2C1F",
+  cold: "#155A80",
   axis: "#60584C",
 };
 
@@ -263,6 +268,97 @@ export function AngleChart({ data }) {
             strokeWidth={2}
             dot={pts.length < 3 ? { r: 4 } : false}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2 }}
+            isAnimationActive={false}
+          />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/**
+ * How far the beer was from target over time. Same rule as batch_report:
+ * beer (Pill) temp, else probe, minus that reading's target. Green band = ± tolerance.
+ */
+export function TargetChart({ data, tolerance }) {
+  const tol = Number(tolerance) || 0;
+  const pts = data
+    .map((d) => {
+      const temp = d.beer ?? d.probe;
+      return temp === null || d.target === null ? null : { t: d.t, dev: Math.round((temp - d.target) * 100) / 100, target: d.target };
+    })
+    .filter(Boolean);
+  if (!pts.length) return <div className="chart-empty muted small">No readings with a target yet.</div>;
+  const fmtTick = timeTicker(pts);
+  const devs = pts.map((p) => p.dev);
+  const lo = Math.min(...devs), hi = Math.max(...devs);
+  // Symmetric axis that always shows the tolerance band with some room either side
+  const lim = Math.max(Math.ceil(Math.max(Math.abs(lo), Math.abs(hi), tol + 0.5)), 1);
+
+  // Colour the line by state: the gradient spans the line's own min–max, so split it at ±tol
+  const at = (v) => Math.min(1, Math.max(0, (hi - v) / (hi - lo)));
+  const flat = hi === lo;
+  const flatColour = lo > tol ? COLORS.hot : lo < -tol ? COLORS.cold : COLORS.on;
+  const gradId = "devGrad";
+  const tipState = (v) => (v > tol ? "above" : v < -tol ? "below" : "on target");
+
+  return (
+    <div className="chart" role="img" aria-label="Difference from target temperature over time">
+      <ResponsiveContainer width="100%" height={200}>
+        <LineChart data={pts} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+          {!flat && (
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset={0} stopColor={COLORS.hot} />
+                <stop offset={at(tol)} stopColor={COLORS.hot} />
+                <stop offset={at(tol)} stopColor={COLORS.on} />
+                <stop offset={at(-tol)} stopColor={COLORS.on} />
+                <stop offset={at(-tol)} stopColor={COLORS.cold} />
+                <stop offset={1} stopColor={COLORS.cold} />
+              </linearGradient>
+            </defs>
+          )}
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <ReferenceArea y1={-tol} y2={tol} fill={COLORS.on} fillOpacity={0.15} stroke="none" ifOverflow="hidden" />
+          <ReferenceLine y={0} stroke={COLORS.axis} strokeDasharray="6 4" />
+          <XAxis
+            dataKey="t"
+            type="number"
+            scale="time"
+            domain={["dataMin", "dataMax"]}
+            tickFormatter={fmtTick}
+            minTickGap={40}
+            {...axisProps}
+          />
+          <YAxis
+            domain={[-lim, lim]}
+            allowDataOverflow
+            tickFormatter={(v) => `${v > 0 ? "+" : ""}${v}°`}
+            width={44}
+            {...axisProps}
+          />
+          <Tooltip
+            cursor={cursor}
+            content={
+              <TipBox
+                rows={[
+                  {
+                    key: "dev",
+                    name: "Off target",
+                    format: (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} °C (${tipState(v)})`,
+                  },
+                  { key: "target", name: "Target", format: (v) => `${v.toFixed(1)} °C` },
+                ]}
+              />
+            }
+          />
+          <Line
+            type="monotone"
+            dataKey="dev"
+            stroke={flat ? flatColour : `url(#${gradId})`}
+            strokeWidth={2}
+            dot={pts.length < 3 ? { r: 4, fill: flatColour } : false}
+            activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2, fill: COLORS.axis }}
             isAnimationActive={false}
           />
         </LineChart>

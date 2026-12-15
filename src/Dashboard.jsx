@@ -537,7 +537,7 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
         </>
       )}
 
-      {finished && <Report batch={batch} refreshKey={refreshKey} />}
+      {finished && <Report batch={batch} refreshKey={refreshKey} points={points} />}
 
       <section className="card">
         <h2>Gravity</h2>
@@ -576,7 +576,7 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
         />
       )}
 
-      {!finished && <Report batch={batch} refreshKey={refreshKey} />}
+      {!finished && <Report batch={batch} refreshKey={refreshKey} points={points} />}
 
       <StyleCard style={style} og={og} fg={finished ? num(batch.fg) ?? sg : sg} abv={finished && num(batch.fg) && og ? (og - num(batch.fg)) * 131.25 : abv} fgIsFinal={finished} />
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "./supabase.js";
 import { describeStep } from "./profile.js";
 import { rangeText } from "./YeastPicker.jsx";
+import { TargetChart } from "./Charts.jsx";
 
 const when = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -18,7 +19,7 @@ function dur(mins) {
 }
 
 /** Fermentation report for one batch: gravity results, yeast comparison and temperature control. */
-export default function Report({ batch, refreshKey }) {
+export default function Report({ batch, refreshKey, points = [] }) {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
 
@@ -93,11 +94,7 @@ export default function Report({ batch, refreshKey }) {
           </p>
         ) : (
           <>
-            <div className="control-bar" role="img" aria-label={`On target ${pct(c.mins_on)}%, above ${pct(c.mins_above)}%, below ${pct(c.mins_below)}%`}>
-              {c.mins_on > 0 && <span className="seg seg-on" style={{ flexGrow: c.mins_on }} />}
-              {c.mins_above > 0 && <span className="seg seg-hot" style={{ flexGrow: c.mins_above }} />}
-              {c.mins_below > 0 && <span className="seg seg-cold" style={{ flexGrow: c.mins_below }} />}
-            </div>
+            <TargetChart data={points} tolerance={report.tolerance} />
             <ul className="control-legend small">
               <li>
                 <span className="key key-on" /> On target (±{f(report.tolerance, 1)} °C) <strong>{pct(c.mins_on)}%</strong> · {dur(c.mins_on)}
