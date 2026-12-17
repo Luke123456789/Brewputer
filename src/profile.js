@@ -120,3 +120,16 @@ export function describeCondition(step, isLast) {
 export function describeStep(step, isLast) {
   return `${Number(step.temp).toFixed(1).replace(/\.0$/, "")} °C ${describeCondition(step, isLast)}`.trim();
 }
+
+/** Steps as stored: only the fields the database uses. */
+export const cleanSteps = (steps) =>
+  (steps || []).map(({ temp, until, value, label }) => ({
+    temp,
+    until,
+    ...(until !== "hold" ? { value } : {}),
+    ...(label ? { label } : {}),
+  }));
+
+/** "18 °C for 3 days → 20 °C for 4 days → 2 °C and hold" */
+export const summariseSteps = (steps) =>
+  (steps || []).map((s, i) => describeStep(s, i === steps.length - 1)).join(" → ");

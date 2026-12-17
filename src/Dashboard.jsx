@@ -8,8 +8,18 @@ import KeezerView, { keezerNeedsLook, keezerSummary, useKegStatus } from "./Kegs
 import YeastPicker, { rangeText } from "./YeastPicker.jsx";
 import { StyleCard, StylePicker } from "./Tasting.jsx";
 import { styleById } from "./tasting.js";
-import { describeStep, validateProfile } from "./profile.js";
+import { cleanSteps, describeStep, validateProfile } from "./profile.js";
 import TestMode from "./TestMode.jsx";
+import ProfilesView, { saveNewProfile, useSavedProfiles } from "./Profiles.jsx";
+import DryHopEditor from "./DryHopEditor.jsx";
+import {
+  cleanForBatch,
+  cleanForProfile,
+  describeWhen,
+  dryHopNeedsAction,
+  dryHopState,
+  validateDryHops,
+} from "./dryHops.js";
 
 const STALE_MINUTES = 20; // the CYD posts every 5 min, so three missed posts = stale
 // The Pill reports over Bluetooth every 30 min; the CYD keeps posting its last values in between,
@@ -77,9 +87,9 @@ function tempStatus(batch, reading, stale) {
   };
 }
 
-// ---------- Routing: /fermenter, /keezer, /batches, /batches/:id ----------
+// ---------- Routing: /fermenter, /keezer, /batches, /batches/:id, /profiles, /profiles/:id ----------
 
-const TABS = ["fermenter", "keezer", "batches"];
+const TABS = ["fermenter", "keezer", "batches", "profiles"];
 const LAST_TAB = "brewputer.tab";
 const MUTED_STALE = "brewputer.mutedStale"; // the last reading's time when "no data" was muted
 const CHART_GRAN = "brewputer.chartGranularity";
@@ -113,7 +123,9 @@ function readMuted() {
 
 function parseRoute(path) {
   const [, t, id] = path.split("/");
-  return TABS.includes(t) ? { tab: t, batchId: t === "batches" && id ? decodeURIComponent(id) : null } : null;
+  if (!TABS.includes(t)) return null;
+  const sub = id ? decodeURIComponent(id) : null;
+  return { tab: t, batchId: t === "batches" ? sub : null, profileId: t === "profiles" ? sub : null };
 }
 
 function useRoute() {
@@ -129,11 +141,11 @@ function useRoute() {
     }
     const tab = TABS.includes(last) ? last : "fermenter";
     window.history.replaceState(null, "", `/${tab}`);
-    return { tab, batchId: null };
+    return { tab, batchId: null, profileId: null };
   });
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(window.location.pathname) || { tab: "fermenter", batchId: null });
+    const onPop = () => setRoute(parseRoute(window.location.pathname) || { tab: "fermenter", batchId: null, profileId: null });
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -158,7 +170,16 @@ function useRoute() {
 // ---------- App shell ----------
 
 export default function Dashboard() {
-  const { tab, batchId, go } = useRoute();
+  const { tab, batchId, profileId, go } = useRoute();
+  // A saved profile picked on the Profiles tab, waiting to open the "Start new batch" form
+  const [startWith, setStartWith] = useState(null);
+  const startFromProfile = useCallback(
+    (p) => {
+      setStartWith(p);
+      go("/fermenter");
+    },
+    [go]
+  );
   const [batches, setBatches] = useState([]);
   const [batchesLoaded, setBatchesLoaded] = useState(false);
   const [latest, setLatest] = useState(null);
@@ -214,7 +235,9 @@ export default function Dashboard() {
     }
     setMutedAt(latest.recorded_at);
   };
-  const fermenterDot = (stale && !!active && !muted) || (!!active && tempStatus(active, latest, stale).offTarget);
+  const dryHopDue = !!active && (active.dry_hops || []).some(dryHopNeedsAction);
+  const fermenterDot =
+    (stale && !!active && !muted) || (!!active && tempStatus(active, latest, stale).offTarget) || dryHopDue;
   const keezerDot = keezerNeedsLook(kegs.sensors);
 
   // A batch detail link to the running batch shows it on the Fermenter tab instead
@@ -261,12 +284,21 @@ export default function Dashboard() {
           onChanged={refresh}
           onError={setError}
           onStartBatch={startBatch}
+          startWith={startWith}
+          clearStartWith={() => setStartWith(null)}
         />
       );
     } else {
       title = batchesLoaded ? "No current brew" : "";
       body = batchesLoaded ? (
-        <IdleFermenter latest={latest} stale={stale} lastSeen={lastSeen} onStartBatch={startBatch} />
+        <IdleFermenter
+          latest={latest}
+          stale={stale}
+          lastSeen={lastSeen}
+          onStartBatch={startBatch}
+          startWith={startWith}
+          clearStartWith={() => setStartWith(null)}
+        />
       ) : (
         <p className="centre muted">Loading…</p>
       );
@@ -278,6 +310,15 @@ export default function Dashboard() {
           <TestMode latest={latest} onChanged={refresh} />
         </>
       );
+  } else if (tab === "profiles") {
+    title = profileId === "new" ? "New profile" : profileId ? "Profile" : "Fermentation profiles";
+    if (profileId)
+      back = (
+        <button className="link back" onClick={() => go("/profiles")}>
+          ‹ All profiles
+        </button>
+      );
+    body = <ProfilesView profileId={profileId} go={go} onStart={startFromProfile} />;
   } else if (tab === "keezer") {
     title = "Keezer";
     meta = keezerSummary(kegs.sensors);
@@ -335,7 +376,7 @@ export default function Dashboard() {
       <TabBar
         tab={tab}
         dots={{ fermenter: fermenterDot, keezer: keezerDot }}
-        onSelect={(t) => go(t === tab && t === "batches" && !batchId ? "/batches" : `/${t}`)}
+        onSelect={(t) => go(`/${t}`)}
       />
     </div>
   );
@@ -352,8 +393,10 @@ const ICONS = {
   keezer: <path d="M6 3.5h12l-1.7 16.6a1 1 0 0 1-1 .9H8.7a1 1 0 0 1-1-.9L6 3.5zM6.5 8h11" />,
   // List
   batches: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
+  // Stepped temperature line
+  profiles: <path d="M3 17h5v-6h5v4h4V7h4M3 21h18" />,
 };
-const LABELS = { fermenter: "Fermenter", keezer: "Keezer", batches: "Batches" };
+const LABELS = { fermenter: "Fermenter", keezer: "Keezer", batches: "Batches", profiles: "Profiles" };
 
 function TabBar({ tab, dots, onSelect }) {
   return (
@@ -429,12 +472,43 @@ function BatchList({ batches, loaded, go }) {
 
 // ---------- One batch: the running one (Fermenter tab) or a past one (Batches tab) ----------
 
-function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, onChanged, onError, onStartBatch }) {
+function BatchView({
+  batch,
+  latest,
+  lastSeen,
+  stale,
+  muted,
+  onMute,
+  refreshKey,
+  onChanged,
+  onError,
+  onStartBatch,
+  startWith,
+  clearStartWith,
+}) {
   const [readings, setReadings] = useState([]);
   const [editing, setEditing] = useState(false);
   const [ending, setEnding] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const finished = !!batch.ended_at;
+  useEffect(() => {
+    if (startWith && onStartBatch) {
+      setEditing(false);
+      setEnding(false);
+      setShowNew(true);
+    }
+  }, [startWith, onStartBatch]);
+  const markDryHop = async (item, field, undo = false) => {
+    const { error } = await supabase.rpc("dry_hop_mark", {
+      p_batch_id: batch.id,
+      p_item_id: item.id,
+      p_field: field,
+      p_undo: undo,
+    });
+    if (error) return onError(error.message);
+    onChanged();
+  };
+  const dryHops = Array.isArray(batch.dry_hops) ? batch.dry_hops : [];
 
   useEffect(() => {
     let live = true;
@@ -533,6 +607,18 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
             </p>
           )}
 
+          {dryHops.filter(dryHopNeedsAction).map((d) => (
+            <div key={d.id} className="alert alert-hop" role="alert">
+              <span>
+                <span aria-hidden="true">🌿 </span>
+                {dryHopState(d) === "due" ? `Dry hop now: add ${d.what}` : `Time to take out the ${d.what}`}
+              </span>
+              <button className="primary" onClick={() => markDryHop(d, dryHopState(d) === "due" ? "done_at" : "removed_at")}>
+                {dryHopState(d) === "due" ? "Hops added" : "Taken out"}
+              </button>
+            </div>
+          ))}
+
           <section className="tiles" aria-label="Current readings">
             <Tile
               label="Gravity"
@@ -602,6 +688,10 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
         />
       )}
 
+      {dryHops.length > 0 && (
+        <DryHopCard batch={batch} items={dryHops} profile={profile} stepIdx={stepIdx} sg={sg} onMark={markDryHop} />
+      )}
+
       {!finished && <Report batch={batch} refreshKey={refreshKey} points={points} granularity={granularity} />}
 
       <StyleCard style={style} og={og} fg={finished ? num(batch.fg) ?? sg : sg} abv={finished && num(batch.fg) && og ? (og - num(batch.fg)) * 131.25 : abv} fgIsFinal={finished} />
@@ -667,12 +757,17 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
             <>
               <p className="muted small">Starting a new batch will finish “{batch.name}”.</p>
               <BatchForm
-                initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
+                key={startWith?.id ?? "blank"}
+                initial={newBatchInitial(startWith)}
                 submitLabel="Start batch"
-                onCancel={() => setShowNew(false)}
+                onCancel={() => {
+                  setShowNew(false);
+                  clearStartWith?.();
+                }}
                 onSubmit={async (fields) => {
                   await onStartBatch(fields);
                   setShowNew(false);
+                  clearStartWith?.();
                 }}
               />
             </>
@@ -725,8 +820,11 @@ function StatusLine({ lastSeen, stale, quiet, onMute, pillAt }) {
 
 // ---------- Fermenter tab with nothing brewing: just the live data ----------
 
-function IdleFermenter({ latest, stale, lastSeen, onStartBatch }) {
-  const [showNew, setShowNew] = useState(false);
+function IdleFermenter({ latest, stale, lastSeen, onStartBatch, startWith, clearStartWith }) {
+  const [showNew, setShowNew] = useState(!!startWith);
+  useEffect(() => {
+    if (startWith) setShowNew(true);
+  }, [startWith]);
   const r = latest || {};
   const sg = num(r.gravity);
   const angle = num(r.pill_angle);
@@ -751,12 +849,17 @@ function IdleFermenter({ latest, stale, lastSeen, onStartBatch }) {
       <section className="card idle-actions">
         {showNew ? (
           <BatchForm
-            initial={{ name: "", og: null, profile: null, temp_tolerance: 1 }}
+            key={startWith?.id ?? "blank"}
+            initial={newBatchInitial(startWith)}
             submitLabel="Start batch"
-            onCancel={() => setShowNew(false)}
+            onCancel={() => {
+              setShowNew(false);
+              clearStartWith();
+            }}
             onSubmit={async (fields) => {
               await onStartBatch(fields);
               setShowNew(false);
+              clearStartWith();
             }}
           />
         ) : (
@@ -806,11 +909,32 @@ function ConfirmButton({ label, onConfirm }) {
   );
 }
 
+/** Blank new-batch form, or one filled from a saved profile. */
+function newBatchInitial(p) {
+  if (!p) return { name: "", og: null, profile: null, dry_hops: null, temp_tolerance: 1, profile_id: null };
+  return {
+    name: "",
+    og: null,
+    profile: p.steps,
+    dry_hops: cleanForProfile(p.dry_hops),
+    temp_tolerance: Number(p.temp_tolerance ?? 1),
+    profile_id: p.id,
+  };
+}
+
 function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
   const [name, setName] = useState(initial.name || "");
   const [og, setOg] = useState(initial.og ? Number(initial.og).toFixed(3) : "");
   const [steps, setSteps] = useState(Array.isArray(initial.profile) ? initial.profile : []);
-  const [showProfile, setShowProfile] = useState(Array.isArray(initial.profile) && initial.profile.length > 0);
+  const [dryHops, setDryHops] = useState(Array.isArray(initial.dry_hops) ? initial.dry_hops : []);
+  const [profileId, setProfileId] = useState(initial.profile_id ?? null);
+  const [showProfile, setShowProfile] = useState(
+    (Array.isArray(initial.profile) && initial.profile.length > 0) || (Array.isArray(initial.dry_hops) && initial.dry_hops.length > 0)
+  );
+  const saved = useSavedProfiles();
+  const [saveAs, setSaveAs] = useState(null); // null = closed, string = name being typed
+  const [saveMsg, setSaveMsg] = useState("");
+  const isNew = !initial.id;
   const [tolerance, setTolerance] = useState(String(initial.temp_tolerance ?? 1));
   const [yeast, setYeast] = useState({
     yeast_id: initial.yeast_id ?? null,
@@ -827,7 +951,30 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
   const ogValid = ogNum === null || (ogNum >= 1 && ogNum < 1.2);
   const tolNum = Number(tolerance);
   const tolValid = Number.isFinite(tolNum) && tolNum >= 0.2 && tolNum <= 5;
-  const profileErrors = showProfile && steps.length ? validateProfile(steps) : [];
+  const profileErrors = showProfile
+    ? [...(steps.length ? validateProfile(steps) : []), ...validateDryHops(dryHops, steps.length)]
+    : [];
+
+  const pickSaved = (id) => {
+    const p = saved.profiles.find((x) => String(x.id) === id);
+    if (!p) return setProfileId(null);
+    setProfileId(p.id);
+    setSteps(p.steps);
+    setDryHops(cleanForProfile(p.dry_hops));
+    setTolerance(String(p.temp_tolerance ?? 1));
+  };
+
+  async function saveAsProfile() {
+    try {
+      const p = await saveNewProfile({ name: saveAs, steps, dry_hops: dryHops, temp_tolerance: tolNum });
+      await saved.reload();
+      setProfileId(p.id);
+      setSaveAs(null);
+      setSaveMsg(`Saved as “${p.name}”.`);
+    } catch (e) {
+      setSaveMsg(e.message);
+    }
+  }
   const valid = ogValid && fgValid && tolValid && profileErrors.length === 0;
 
   return (
@@ -837,18 +984,14 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
         e.preventDefault();
         if (!valid) return;
         setBusy(true);
-        const profile = showProfile && steps.length
-          ? steps.map(({ temp, until, value, label }) => ({
-              temp,
-              until,
-              ...(until !== "hold" ? { value } : {}),
-              ...(label ? { label } : {}),
-            }))
-          : null;
+        const profile = showProfile && steps.length ? cleanSteps(steps) : null;
+        const dry_hops = showProfile && dryHops.length ? cleanForBatch(dryHops) : null;
         await onSubmit({
           name: name.trim(),
           og: ogNum,
           profile,
+          dry_hops,
+          profile_id: showProfile ? profileId : null,
           temp_tolerance: tolNum,
           bjcp_style: bjcpStyle,
           ...yeast,
@@ -897,7 +1040,22 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
       ) : (
         <fieldset className="profile-fieldset">
           <legend>Fermentation profile</legend>
+          {isNew && saved.profiles.length > 0 && (
+            <label>
+              Start from a saved profile
+              <select value={profileId ?? ""} onChange={(e) => pickSaved(e.target.value)}>
+                <option value="">— Build one here —</option>
+                {saved.profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <ProfileEditor steps={steps} onChange={setSteps} />
+          <h3 className="sub-legend">Dry hops</h3>
+          <DryHopEditor items={dryHops} onChange={setDryHops} stepCount={steps.length} />
           <label>
             Warn when the beer is more than ± this many °C from target
             <input
@@ -915,6 +1073,29 @@ function BatchForm({ initial, submitLabel, onSubmit, onCancel }) {
               ))}
             </ul>
           )}
+          {steps.length > 0 &&
+            profileErrors.length === 0 &&
+            (saveAs === null ? (
+              <button type="button" className="link" onClick={() => setSaveAs(name.trim())}>
+                Save this as a new profile
+              </button>
+            ) : (
+              <div className="save-as">
+                <label>
+                  Profile name
+                  <input value={saveAs} maxLength={60} onChange={(e) => setSaveAs(e.target.value)} />
+                </label>
+                <div className="batch-actions">
+                  <button type="button" className="secondary" disabled={!saveAs.trim()} onClick={saveAsProfile}>
+                    Save profile
+                  </button>
+                  <button type="button" className="link" onClick={() => setSaveAs(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ))}
+          {saveMsg && <p className="muted small">{saveMsg}</p>}
         </fieldset>
       )}
 
@@ -1040,6 +1221,85 @@ function ProfileCard({ batch, profile, stepIdx, og, sg, abv, atten, onSkip }) {
       {og === null && profile.some((st) => st.until === "abv" || st.until === "attenuation") && (
         <p className="muted small">ABV and attenuation steps need an OG: set one, or it's taken from the Pill's highest reading in the first 12 hours.</p>
       )}
+    </section>
+  );
+}
+
+/** Expected start of each step from the current one on, while the chain is all day-based. */
+function stepEtas(batch, profile, stepIdx) {
+  const eta = [];
+  let t = new Date(batch.step_started_at || batch.started_at).getTime();
+  let known = true;
+  for (let i = stepIdx; i < profile.length; i++) {
+    eta[i] = known ? new Date(t) : null;
+    if (profile[i].until === "days") t += profile[i].value * 86400000;
+    else known = false;
+  }
+  return eta;
+}
+
+function DryHopCard({ batch, items, profile, stepIdx, sg, onMark }) {
+  const finished = !!batch.ended_at;
+  const etas = profile ? stepEtas(batch, profile, stepIdx) : [];
+  const at = (iso) => whenFmt.format(new Date(iso));
+
+  const waitingText = (d) => {
+    if (d.when === "day") {
+      const due = new Date(new Date(batch.started_at).getTime() + d.value * 86400000);
+      return `${dayFmt.format(due)} ${clockFmt.format(due)} (${until(due)})`;
+    }
+    if (d.when === "step") {
+      const eta = etas[d.value - 1];
+      if (d.value - 1 <= stepIdx) return "due at the next check";
+      return eta ? `${dayFmt.format(eta)} ${clockFmt.format(eta)} (${until(eta)})` : `when step ${d.value} starts`;
+    }
+    return `SG now ${sg !== null ? sg.toFixed(3) : "--"}`;
+  };
+
+  return (
+    <section className="card">
+      <h2>Dry hops</h2>
+      <ul className="dryhops">
+        {items.map((d) => {
+          const state = dryHopState(d);
+          const outDue =
+            d.done_at && d.remove_after_days ? new Date(new Date(d.done_at).getTime() + d.remove_after_days * 86400000) : null;
+          return (
+            <li key={d.id} className={`dryhop dryhop-${state}`}>
+              <div>
+                <strong>{d.what}</strong> <span className="muted">{describeWhen(d)}</span>
+              </div>
+              <div className="small">
+                {state === "waiting" && (finished ? "Not added" : `Due ${waitingText(d)}`)}
+                {state === "due" && <strong>Due now (since {at(d.due_at)})</strong>}
+                {(state === "in" || state === "remove" || state === "removed") && `Added ${at(d.done_at)}`}
+                {state === "in" && outDue && !finished && ` · take out ${dayFmt.format(outDue)} (${until(outDue)})`}
+                {state === "remove" && <strong> · time to take them out</strong>}
+                {state === "removed" && ` · taken out ${at(d.removed_at)}`}
+              </div>
+              {!finished && (
+                <div className="batch-actions">
+                  {(state === "waiting" || state === "due") && (
+                    <button className={state === "due" ? "primary" : "link"} onClick={() => onMark(d, "done_at")}>
+                      {state === "due" ? "Hops added" : "Added early? Mark as added"}
+                    </button>
+                  )}
+                  {(state === "in" || state === "remove") && d.remove_after_days && (
+                    <button className={state === "remove" ? "primary" : "link"} onClick={() => onMark(d, "removed_at")}>
+                      Taken out
+                    </button>
+                  )}
+                  {state !== "waiting" && state !== "due" && (
+                    <button className="link" onClick={() => onMark(d, state === "removed" ? "removed_at" : "done_at", true)}>
+                      Undo
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

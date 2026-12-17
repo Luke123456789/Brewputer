@@ -1101,7 +1101,7 @@ details.card summary {
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   max-width: 640px;
   margin: 0 auto;
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -1521,4 +1521,72 @@ span.star {
 .granularity .chip {
   min-height: 32px;
   padding: 4px 10px;
+}
+
+/* ---------- Dry hops and saved profiles ---------- */
+.alert-hop {
+  background: #dfe8c8;
+  color: #3f5a12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.alert-hop button {
+  flex: 0 0 auto;
+}
+.dryhops,
+.profile-list,
+.dryhop-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dryhop,
+.profile-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 4px;
+}
+.dryhop:first-child,
+.profile-item:first-child {
+  border-top: 0;
+}
+.dryhop-due {
+  background: #eef3df;
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: 8px;
+}
+.dryhop-removed {
+  opacity: 0.7;
+}
+.profile-name {
+  font-weight: 700;
+  color: var(--ink);
+}
+.sub-legend {
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+.setup-steps {
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+.topic {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  word-break: break-all;
+  user-select: all;
+}
+.save-as {
+  display: grid;
+  gap: 6px;
 }
