@@ -1508,3 +1508,17 @@ span.star {
   gap: 10px;
   margin: 8px 0 12px;
 }
+
+/* Chart detail picker: All / 1 h / 2 h / 6 h / 12 h / Day */
+.granularity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.granularity .chip {
+  min-height: 32px;
+  padding: 4px 10px;
+}

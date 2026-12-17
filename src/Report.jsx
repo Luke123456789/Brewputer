@@ -19,7 +19,7 @@ function dur(mins) {
 }
 
 /** Fermentation report for one batch: gravity results, yeast comparison and temperature control. */
-export default function Report({ batch, refreshKey, points = [] }) {
+export default function Report({ batch, refreshKey, points = [], granularity = "all" }) {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
 
@@ -94,7 +94,7 @@ export default function Report({ batch, refreshKey, points = [] }) {
           </p>
         ) : (
           <>
-            <TargetChart data={points} tolerance={report.tolerance} />
+            <TargetChart data={points} tolerance={report.tolerance} granularity={granularity} />
             <ul className="control-legend small">
               <li>
                 <span className="key key-on" /> On target (±{f(report.tolerance, 1)} °C) <strong>{pct(c.mins_on)}%</strong> · {dur(c.mins_on)}

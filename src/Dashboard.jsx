@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchAll, supabase } from "./supabase.js";
-import { AngleChart, GravityChart, TempChart } from "./Charts.jsx";
+import { AngleChart, GranularityPicker, GravityChart, TempChart, bucketPoints } from "./Charts.jsx";
 import ProfileEditor from "./ProfileEditor.jsx";
 import Report from "./Report.jsx";
 import Notes from "./Notes.jsx";
@@ -82,6 +82,26 @@ function tempStatus(batch, reading, stale) {
 const TABS = ["fermenter", "keezer", "batches"];
 const LAST_TAB = "brewputer.tab";
 const MUTED_STALE = "brewputer.mutedStale"; // the last reading's time when "no data" was muted
+const CHART_GRAN = "brewputer.chartGranularity";
+
+function useGranularity() {
+  const [g, setG] = useState(() => {
+    try {
+      return localStorage.getItem(CHART_GRAN) || "all";
+    } catch {
+      return "all";
+    }
+  });
+  const set = useCallback((v) => {
+    setG(v);
+    try {
+      localStorage.setItem(CHART_GRAN, v);
+    } catch {
+      /* storage unavailable: keep it for this visit only */
+    }
+  }, []);
+  return [g, set];
+}
 
 function readMuted() {
   try {
@@ -448,6 +468,10 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
     [readings]
   );
 
+  const [granularity, setGranularity] = useGranularity();
+  const chartPoints = useMemo(() => bucketPoints(points, granularity), [points, granularity]);
+  const picker = <GranularityPicker value={granularity} onChange={setGranularity} />;
+
   const last = readings.length ? readings[readings.length - 1] : null;
   // Same rule as the database: set OG, else the highest Pill gravity in the first 12 hours
   const ogWindowEnd = new Date(batch.started_at).getTime() + 12 * 3600 * 1000;
@@ -537,22 +561,24 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
         </>
       )}
 
-      {finished && <Report batch={batch} refreshKey={refreshKey} points={points} />}
+      {points.length > 0 && picker}
+
+      {finished && <Report batch={batch} refreshKey={refreshKey} points={points} granularity={granularity} />}
 
       <section className="card">
         <h2>Gravity</h2>
-        <GravityChart data={points} />
+        <GravityChart data={chartPoints} />
       </section>
 
       <section className="card">
         <h2>Temperature</h2>
-        <TempChart data={points} />
+        <TempChart data={chartPoints} />
       </section>
 
       {points.some((p) => p.angle !== null) && (
         <section className="card">
           <h2>Pill angle</h2>
-          <AngleChart data={points} />
+          <AngleChart data={chartPoints} />
         </section>
       )}
 
@@ -576,7 +602,7 @@ function BatchView({ batch, latest, lastSeen, stale, muted, onMute, refreshKey, 
         />
       )}
 
-      {!finished && <Report batch={batch} refreshKey={refreshKey} points={points} />}
+      {!finished && <Report batch={batch} refreshKey={refreshKey} points={points} granularity={granularity} />}
 
       <StyleCard style={style} og={og} fg={finished ? num(batch.fg) ?? sg : sg} abv={finished && num(batch.fg) && og ? (og - num(batch.fg)) * 131.25 : abv} fgIsFinal={finished} />
 

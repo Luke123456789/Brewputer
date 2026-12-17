@@ -41,6 +41,83 @@ function timeTicker(data) {
   return span > 36 * 3600 * 1000 ? (t) => tickFmtLong.format(t) : (t) => tickFmtShort.format(t);
 }
 
+// Chart granularity. Readings in each bucket are averaged; the target takes the bucket's last value
+// (it's a step, so averaging would invent targets that never existed). Buckets line up with local
+// clock hours / midnight, so "6 hourly" means 00:00, 06:00, 12:00, 18:00.
+export const GRANULARITIES = [
+  { id: "all", label: "All", hours: 0 },
+  { id: "1h", label: "1 h", hours: 1 },
+  { id: "2h", label: "2 h", hours: 2 },
+  { id: "6h", label: "6 h", hours: 6 },
+  { id: "12h", label: "12 h", hours: 12 },
+  { id: "1d", label: "Day", hours: 24 },
+];
+
+const AVG_KEYS = ["gravity", "beer", "probe", "angle"];
+
+function bucketStart(t, hours) {
+  const d = new Date(t);
+  d.setMinutes(0, 0, 0);
+  d.setHours(hours >= 24 ? 0 : Math.floor(d.getHours() / hours) * hours);
+  return d.getTime();
+}
+
+export function bucketPoints(points, granularity, keys = AVG_KEYS) {
+  const g = GRANULARITIES.find((x) => x.id === granularity);
+  if (!g || !g.hours) return points;
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (!cur) return;
+    const p = { t: cur.t, target: cur.target, n: cur.n };
+    for (const k of keys) p[k] = cur.c[k] ? cur.s[k] / cur.c[k] : null;
+    out.push(p);
+  };
+  for (const pt of points) {
+    const b = bucketStart(pt.t, g.hours);
+    if (!cur || cur.t !== b) {
+      flush();
+      cur = { t: b, n: 0, target: null, s: {}, c: {} };
+    }
+    cur.n++;
+    if (pt.target !== null) cur.target = pt.target;
+    for (const k of keys) {
+      if (pt[k] !== null && pt[k] !== undefined) {
+        cur.s[k] = (cur.s[k] || 0) + pt[k];
+        cur.c[k] = (cur.c[k] || 0) + 1;
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
+export function GranularityPicker({ value, onChange }) {
+  return (
+    <div className="granularity" role="radiogroup" aria-label="Chart detail">
+      <span className="muted small">Show</span>
+      <div className="chips">
+        {GRANULARITIES.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            role="radio"
+            aria-checked={value === g.id}
+            className={`chip ${value === g.id ? "chip-on" : ""}`}
+            onClick={() => onChange(g.id)}
+            title={g.hours ? `Average of each ${g.hours >= 24 ? "day" : g.hours === 1 ? "hour" : `${g.hours} hours`}` : "Every reading"}
+          >
+            {g.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Dots help once a line has few points (coarse buckets); on dense data they're clutter
+const dotFor = (n) => (n < 3 ? { r: 4 } : n <= 40 ? { r: 2.5, strokeWidth: 0 } : false);
+
 function Empty() {
   return <div className="chart-empty muted small">No readings yet for this batch.</div>;
 }
@@ -50,7 +127,10 @@ function TipBox({ active, payload, label, rows }) {
   const p = payload[0].payload;
   return (
     <div className="tip">
-      <div className="tip-time">{tipFmt.format(label)}</div>
+      <div className="tip-time">
+        {tipFmt.format(label)}
+        {p.n > 1 && <span className="muted"> · avg of {p.n}</span>}
+      </div>
       {rows.map((r) =>
         p[r.key] === null || p[r.key] === undefined ? null : (
           <div className="tip-row" key={r.key}>
@@ -114,7 +194,7 @@ export function GravityChart({ data }) {
             dataKey="gravity"
             stroke={COLORS.gravity}
             strokeWidth={2}
-            dot={pts.length < 3 ? { r: 4 } : false}
+            dot={dotFor(pts.length)}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2 }}
             isAnimationActive={false}
           />
@@ -195,7 +275,7 @@ export function TempChart({ data }) {
             dataKey="beer"
             stroke={COLORS.beer}
             strokeWidth={2}
-            dot={pts.length < 3 ? { r: 4 } : false}
+            dot={dotFor(pts.length)}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2 }}
             label={pts.length > 2 ? endLabel("Beer", pts.length, beerAbove) : false}
             connectNulls={false}
@@ -207,7 +287,7 @@ export function TempChart({ data }) {
             dataKey="probe"
             stroke={COLORS.probe}
             strokeWidth={2}
-            dot={pts.length < 3 ? { r: 4 } : false}
+            dot={dotFor(pts.length)}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2 }}
             label={pts.length > 2 ? endLabel("Probe", pts.length, !beerAbove) : false}
             connectNulls={false}
@@ -266,7 +346,7 @@ export function AngleChart({ data }) {
             dataKey="angle"
             stroke={COLORS.gravity}
             strokeWidth={2}
-            dot={pts.length < 3 ? { r: 4 } : false}
+            dot={dotFor(pts.length)}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2 }}
             isAnimationActive={false}
           />
@@ -280,14 +360,16 @@ export function AngleChart({ data }) {
  * How far the beer was from target over time. Same rule as batch_report:
  * beer (Pill) temp, else probe, minus that reading's target. Green band = ± tolerance.
  */
-export function TargetChart({ data, tolerance }) {
+export function TargetChart({ data, tolerance, granularity = "all" }) {
   const tol = Number(tolerance) || 0;
-  const pts = data
+  // Work out each reading's deviation first, then average, so a target step mid-bucket doesn't skew it
+  const raw = data
     .map((d) => {
       const temp = d.beer ?? d.probe;
-      return temp === null || d.target === null ? null : { t: d.t, dev: Math.round((temp - d.target) * 100) / 100, target: d.target };
+      return temp === null || d.target === null ? null : { t: d.t, dev: temp - d.target, target: d.target };
     })
     .filter(Boolean);
+  const pts = bucketPoints(raw, granularity, ["dev"]).map((p) => ({ ...p, dev: Math.round(p.dev * 100) / 100 }));
   if (!pts.length) return <div className="chart-empty muted small">No readings with a target yet.</div>;
   const fmtTick = timeTicker(pts);
   const devs = pts.map((p) => p.dev);
@@ -357,7 +439,7 @@ export function TargetChart({ data, tolerance }) {
             dataKey="dev"
             stroke={flat ? flatColour : `url(#${gradId})`}
             strokeWidth={2}
-            dot={pts.length < 3 ? { r: 4, fill: flatColour } : false}
+            dot={dotFor(pts.length) && { ...dotFor(pts.length), fill: flat ? flatColour : COLORS.axis }}
             activeDot={{ r: 5, stroke: "#EAE0CB", strokeWidth: 2, fill: COLORS.axis }}
             isAnimationActive={false}
           />
