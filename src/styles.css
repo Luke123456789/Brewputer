@@ -1504,9 +1504,12 @@ span.star {
 }
 .test-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
   margin: 8px 0 12px;
+}
+.test-row label:last-child {
+  grid-column: 1 / -1;
 }
 
 /* Chart detail picker: All / 1 h / 2 h / 6 h / 12 h / Day */

@@ -1,17 +1,7 @@
-import { useState } from "react";
-import { CONDITIONS, describeStep, parseProfile } from "./profile.js";
+import { CONDITIONS, describeStep } from "./profile.js";
 
-/** Optional fermentation profile: type it in plain English, or build it step by step. */
+/** Optional fermentation profile: built step by step. */
 export default function ProfileEditor({ steps, onChange }) {
-  const [text, setText] = useState("");
-  const [problems, setProblems] = useState([]);
-
-  function fromText() {
-    const { steps: parsed, problems } = parseProfile(text);
-    setProblems(problems);
-    if (parsed.length) onChange(parsed);
-  }
-
   const update = (i, patch) => onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const remove = (i) => onChange(steps.filter((_, j) => j !== i));
   const add = () => {
@@ -23,26 +13,6 @@ export default function ProfileEditor({ steps, onChange }) {
 
   return (
     <div className="profile-editor">
-      <label>
-        Describe it
-        <textarea
-          rows={2}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="18c for 5 days then 20c until 75% attenuation then cold crash at 2c for 5 days"
-        />
-      </label>
-      <button type="button" className="secondary" onClick={fromText} disabled={!text.trim()}>
-        Turn into steps
-      </button>
-      {problems.length > 0 && (
-        <ul className="error small problems">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      )}
-
       {steps.length > 0 && (
         <ol className="steps-edit">
           {steps.map((s, i) => {
@@ -102,7 +72,9 @@ export default function ProfileEditor({ steps, onChange }) {
                     </label>
                   )}
                 </div>
-                <div className="muted small">{describeStep(s, last)}</div>
+                {Number.isFinite(s.temp) && (s.until === "hold" || Number.isFinite(s.value)) && (
+                  <div className="muted small">{describeStep(s, last)}</div>
+                )}
               </li>
             );
           })}
@@ -110,7 +82,7 @@ export default function ProfileEditor({ steps, onChange }) {
       )}
       <div className="batch-actions">
         <button type="button" className="secondary" onClick={add}>
-          Add step
+          {steps.length ? "Add step" : "Add first step"}
         </button>
         {steps.length > 0 && (
           <button type="button" className="link" onClick={() => onChange([])}>

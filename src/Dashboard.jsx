@@ -69,7 +69,9 @@ const dayOf = (b) =>
 function tempStatus(batch, reading, stale) {
   const profile = Array.isArray(batch?.profile) && batch.profile.length ? batch.profile : null;
   const stepIdx = profile ? Math.min(batch.step_index || 0, profile.length - 1) : 0;
-  const target = profile && !batch.ended_at ? Number(profile[stepIdx].temp) : null;
+  // What the CYD was last told to aim for (includes a manual temperature), else the profile's step
+  const sent = !stale && batch && reading?.batch_id === batch.id ? num(reading.target_temp) : null;
+  const target = !batch || batch.ended_at ? null : sent ?? (profile ? Number(profile[stepIdx].temp) : null);
   const tol = num(batch?.temp_tolerance) ?? 1;
   // A stale Pill's beer temp is old news: judge on the probe instead
   const beerNow = pillStatus(reading, stale).pillStale ? null : num(reading?.beer_temp);

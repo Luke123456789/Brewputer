@@ -3,17 +3,22 @@ import { supabase } from "./supabase.js";
 
 const DEVICE = "fermentation-controller";
 const HOURS = [1, 2, 4, 8];
+// "Until I change it" is stored as a far-future expiry. log_reading() treats anything
+// from year 9000 on as a hold, and keeps the batch's own name and details on the CYD.
+const HOLD = "hold";
+const HOLD_EXPIRY = "9999-01-01T00:00:00Z";
+const isHold = (o) => !!o && new Date(o.expires_at).getUTCFullYear() >= 9000;
 const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /**
- * Test mode: a manual setpoint the CYD gets back from its next post (every 5 min),
- * overriding the batch/profile target until it expires or is stopped.
+ * Test mode: a manual setpoint the CYD gets back from its next post, overriding the
+ * batch/profile target until it expires, or until it's changed or stopped (hold).
  */
 export default function TestMode({ latest, onChanged }) {
   const [ov, setOv] = useState(null);
   const [open, setOpen] = useState(false);
   const [sp, setSp] = useState("");
-  const [hours, setHours] = useState(2);
+  const [hours, setHours] = useState(2); // number of hours, or HOLD
   const [tolSet, setTolSet] = useState(null); // saved tolerance (used in test AND live mode)
   const [tol, setTol] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,17 +44,23 @@ export default function TestMode({ latest, onChanged }) {
   }, [load]);
 
   const active = !!ov;
+  const holding = isHold(ov);
   useEffect(() => {
     if (active) setOpen(true);
   }, [active]);
+  // While holding, keep "Until I change it" selected so a new setpoint doesn't start a timer
+  useEffect(() => {
+    if (holding) setHours(HOLD);
+  }, [holding]);
 
   const spNum = sp.trim() === "" ? null : Number(sp.replace(",", "."));
   const spValid = spNum !== null && Number.isFinite(spNum) && spNum >= -5 && spNum <= 40;
   const tolNum = tol.trim() === "" ? null : Number(tol.replace(",", "."));
   const tolValid = tolNum === null || (Number.isFinite(tolNum) && tolNum >= 0.1 && tolNum <= 5);
   const tolNow = tolSet ?? 0.5;
-  // Start needs a setpoint; while running, Update can change the setpoint, the tolerance, or both
-  const canSave = tolValid && (spValid || (active && sp.trim() === "" && tolNum !== null));
+  // Start needs a setpoint; while running, Update can change the setpoint, tolerance or duration
+  const holdChanged = active && (hours === HOLD) !== holding;
+  const canSave = tolValid && (spValid || (active && sp.trim() === "" && (tolNum !== null || holdChanged)));
 
   const save = async () => {
     setBusy(true);
@@ -64,11 +75,11 @@ export default function TestMode({ latest, onChanged }) {
         return setErr(error.message);
       }
     }
-    if (spValid) {
-      const expires = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+    if (spValid || holdChanged) {
+      const expires = hours === HOLD ? HOLD_EXPIRY : new Date(Date.now() + hours * 3600 * 1000).toISOString();
       const { error } = await supabase
         .from("controller_override")
-        .upsert({ device: DEVICE, setpoint: spNum, expires_at: expires, updated_at: now });
+        .upsert({ device: DEVICE, setpoint: spValid ? spNum : Number(ov.setpoint), expires_at: expires, updated_at: now });
       if (error) {
         setBusy(false);
         return setErr(error.message);
@@ -108,11 +119,13 @@ export default function TestMode({ latest, onChanged }) {
 
   return (
     <section className={`card test-mode ${active ? "test-on" : ""}`}>
-      <h2>Test mode {active ? "· ON" : ""}</h2>
+      <h2>{holding ? "Manual temperature" : "Test mode"} {active ? "· ON" : ""}</h2>
       {active ? (
         <p className="small">
-          Holding <strong>{Number(ov.setpoint).toFixed(1)} °C ±{tolNow.toFixed(1)}</strong> until {timeFmt.format(new Date(ov.expires_at))}, then
-          back to normal.{" "}
+          Holding <strong>{Number(ov.setpoint).toFixed(1)} °C ±{tolNow.toFixed(1)}</strong>{" "}
+          {holding
+            ? "until you change it or stop. Any fermentation profile is ignored, including on a new batch."
+            : `until ${timeFmt.format(new Date(ov.expires_at))}, then back to normal.`}{" "}
           {pickedUp ? "The CYD has it." : "The CYD picks it up at its next post."}
           {probe !== null && (
             <>
@@ -129,8 +142,8 @@ export default function TestMode({ latest, onChanged }) {
         </p>
       ) : (
         <p className="small muted">
-          Overrides the batch target so you can check the fridge and heat mat switch. Switches itself off after the time you
-          pick.
+          Overrides the batch target, to check the fridge and heat mat or to hold one temperature. Runs for the time you pick,
+          or until you change it.
         </p>
       )}
       <p className="small muted">
@@ -161,23 +174,24 @@ export default function TestMode({ latest, onChanged }) {
         </label>
         <label>
           For
-          <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+          <select value={hours} onChange={(e) => setHours(e.target.value === HOLD ? HOLD : Number(e.target.value))}>
             {HOURS.map((h) => (
               <option key={h} value={h}>
                 {h} h
               </option>
             ))}
+            <option value={HOLD}>Until I change it</option>
           </select>
         </label>
       </div>
 
       <div className="batch-actions">
         <button className="primary" disabled={!canSave || busy} onClick={save}>
-          {active ? "Update" : "Start test mode"}
+          {active ? "Update" : hours === HOLD ? "Hold temperature" : "Start test mode"}
         </button>
         {active ? (
           <button className="danger" disabled={busy} onClick={stop}>
-            Stop test mode
+            {holding ? "Stop holding" : "Stop test mode"}
           </button>
         ) : (
           <button className="secondary" onClick={() => setOpen(false)}>
